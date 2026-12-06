@@ -6,3 +6,6 @@ __pycache__/
 dist*/
 build*/
 *.spec
+
+# Local type-checker config (machine-specific paths)
+pyrightconfig.json
