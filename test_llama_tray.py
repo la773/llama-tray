@@ -1,0 +1,451 @@
+#!/usr/bin/env python3
+"""Unit tests for llama_tray.py (run with: python3 -m unittest -v)."""
+
+import http.client
+import json
+import os
+import unittest
+from unittest.mock import MagicMock, patch
+
+from PySide6.QtWidgets import QApplication
+
+import llama_tray
+
+# Offscreen platform so Qt runs without a display/X11.
+# Must be set BEFORE the QApplication is created.
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+_app: QApplication | None = None
+
+
+def get_app() -> QApplication:
+    """A single QApplication shared by all tests (Qt allows one per process)."""
+    global _app
+    if _app is None:
+        instance = QApplication.instance()
+        _app = instance if isinstance(instance, QApplication) else QApplication([])
+    return _app
+
+
+# ------------------------------------------------------------------ make_icon
+class TestMakeIcon(unittest.TestCase):
+    def setUp(self):
+        get_app()
+
+    def test_running_icon_is_valid(self):
+        icon = llama_tray.make_icon(True)
+        self.assertFalse(icon.isNull())
+        pixmap = icon.pixmap(64, 64)
+        self.assertFalse(pixmap.isNull())
+
+    def test_stopped_icon_is_valid(self):
+        icon = llama_tray.make_icon(False)
+        self.assertFalse(icon.isNull())
+
+    def test_icons_differ_between_states(self):
+        running = llama_tray.make_icon(True).pixmap(64, 64).toImage()
+        stopped = llama_tray.make_icon(False).pixmap(64, 64).toImage()
+        self.assertNotEqual(running, stopped)
+
+
+# ------------------------------------------------------------------ server_running
+class TestServerRunning(unittest.TestCase):
+    def _patch_conn(self, status=200, side_effect=None, body=b""):
+        """Patch HTTP(S)Connection in llama_tray; returns the mock connection."""
+        conn = MagicMock()
+        conn.getresponse.return_value.status = status
+        conn.getresponse.return_value.read.return_value = body
+        if side_effect:
+            conn.request.side_effect = side_effect
+        patcher = patch.object(
+            llama_tray.http.client, "HTTPConnection", return_value=conn
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return conn
+
+    def test_returns_true_on_200(self):
+        self._patch_conn(status=200)
+        self.assertTrue(llama_tray.server_running())
+
+    def test_returns_false_on_non_200(self):
+        self._patch_conn(status=500)
+        self.assertFalse(llama_tray.server_running())
+
+    def test_check_server_reports_busy_on_no_slot(self):
+        self._patch_conn(
+            status=503, body=b'{"status": "no slot available"}'
+        )
+        self.assertEqual(llama_tray.check_server(), (True, True))
+
+    def test_check_server_not_busy_on_200(self):
+        self._patch_conn(status=200, body=b'{"status": "ok"}')
+        self.assertEqual(llama_tray.check_server(), (True, False))
+
+    def test_check_server_503_without_no_slot_is_not_running(self):
+        self._patch_conn(status=503, body=b'{"status": "starting"}')
+        self.assertEqual(llama_tray.check_server(), (False, False))
+
+    def test_returns_false_on_os_error(self):
+        self._patch_conn(side_effect=OSError("connection refused"))
+        self.assertFalse(llama_tray.server_running())
+
+    def test_returns_false_on_http_exception(self):
+        self._patch_conn(side_effect=http.client.HTTPException("bad"))
+        self.assertFalse(llama_tray.server_running())
+
+    def test_connection_is_closed(self):
+        conn = self._patch_conn(status=200)
+        llama_tray.server_running()
+        conn.close.assert_called_once()
+
+    def test_connection_closed_even_on_error(self):
+        conn = self._patch_conn(side_effect=OSError())
+        llama_tray.server_running()
+        conn.close.assert_called_once()
+
+    def test_invalid_url_returns_false_without_request(self):
+        # health URL without a valid http(s) scheme
+        with patch.object(llama_tray, "HEALTH_URL", "ftp://example.com/health"):
+            self.assertFalse(llama_tray.server_running())
+
+    def test_uses_https_connection_for_https_url(self):
+        conn = MagicMock()
+        conn.getresponse.return_value.status = 200
+        with (
+            patch.object(llama_tray, "HEALTH_URL", "https://example.com/health"),
+            patch.object(
+                llama_tray.http.client, "HTTPSConnection", return_value=conn
+            ) as https_cls,
+        ):
+            self.assertTrue(llama_tray.server_running())
+        https_cls.assert_called_once()
+
+    def test_request_uses_health_path(self):
+        conn = self._patch_conn(status=200)
+        with patch.object(llama_tray, "HEALTH_URL", "http://127.0.0.1:8080/health"):
+            llama_tray.server_running()
+        conn.request.assert_called_once_with("GET", "/health")
+
+
+# ------------------------------------------------------------------ fetchers
+class TestFetchers(unittest.TestCase):
+    def _patch_conn(self, status=200, body=b""):
+        conn = MagicMock()
+        conn.getresponse.return_value.status = status
+        conn.getresponse.return_value.read.return_value = body
+        patcher = patch.object(
+            llama_tray.http.client, "HTTPConnection", return_value=conn
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return conn
+
+    def test_fetch_model_info_parses_props(self):
+        self._patch_conn(
+            body=json.dumps(
+                {
+                    "model_path": "/models/Qwen3-14B-Q8_K_M.gguf",
+                    "default_generation_settings": {"n_ctx": 32768},
+                }
+            ).encode()
+        )
+        info = llama_tray.fetch_model_info()
+        self.assertEqual(info, {"name": "Qwen3-14B-Q8_K_M.gguf", "n_ctx": 32768})
+
+    def test_fetch_model_info_returns_none_on_error(self):
+        self._patch_conn(status=404)
+        self.assertIsNone(llama_tray.fetch_model_info())
+
+    def test_fetch_model_info_returns_none_on_invalid_json(self):
+        self._patch_conn(body=b"not json")
+        self.assertIsNone(llama_tray.fetch_model_info())
+
+    def test_fetch_kv_usage_parses_ratio(self):
+        self._patch_conn(
+            body=b"# help\nllama_kv_self_usage_ratio 0.78\nllama_busy 0\n"
+        )
+        usage = llama_tray.fetch_kv_usage()
+        self.assertIsNotNone(usage)
+        self.assertAlmostEqual(usage, 0.78)  # type: ignore[arg-type]
+
+    def test_fetch_kv_usage_none_when_metric_missing(self):
+        self._patch_conn(body=b"llama_tokens_predicted 42\n")
+        self.assertIsNone(llama_tray.fetch_kv_usage())
+
+    def test_fetch_kv_usage_none_on_error(self):
+        self._patch_conn(status=404)
+        self.assertIsNone(llama_tray.fetch_kv_usage())
+
+
+# ------------------------------------------------------------------ uptime
+class TestUptime(unittest.TestCase):
+    def test_service_uptime_s_computes_elapsed(self):
+        mono = 1000.0
+        with (
+            patch.object(llama_tray.subprocess, "run") as run,
+            patch.object(llama_tray.time, "monotonic", return_value=mono),
+        ):
+            run.return_value = MagicMock(returncode=0, stdout="995000000\n")
+            uptime = llama_tray.service_uptime_s()
+        self.assertIsNotNone(uptime)
+        self.assertAlmostEqual(uptime, 5.0)  # type: ignore[arg-type]
+        run.assert_called_once_with(
+            [
+                "systemctl", "--user", "show",
+                "-p", "ActiveEnterTimestampMonotonic", "--value",
+                llama_tray.SERVICE,
+            ],
+            check=False, capture_output=True, text=True, timeout=10,
+        )
+
+    def test_service_uptime_none_on_nonzero_exit(self):
+        with patch.object(llama_tray.subprocess, "run") as run:
+            run.return_value = MagicMock(returncode=1, stdout="")
+            self.assertIsNone(llama_tray.service_uptime_s())
+
+    def test_service_uptime_none_on_garbage_output(self):
+        with patch.object(llama_tray.subprocess, "run") as run:
+            run.return_value = MagicMock(returncode=0, stdout="n/a\n")
+            self.assertIsNone(llama_tray.service_uptime_s())
+
+    def test_format_uptime(self):
+        self.assertEqual(llama_tray.format_uptime(90), "1 min")
+        self.assertEqual(llama_tray.format_uptime(2 * 3600 + 15 * 60), "2 h 15 min")
+        self.assertEqual(llama_tray.format_uptime(86400 + 3 * 3600), "1 T 3 h")
+
+
+# ------------------------------------------------------------------ open_logs
+class TestOpenLogs(unittest.TestCase):
+    def test_uses_konsole_when_available(self):
+        with (
+            patch.object(llama_tray.shutil, "which", return_value="/usr/bin/konsole"),
+            patch.object(llama_tray.subprocess, "Popen") as popen,
+        ):
+            llama_tray.open_logs()
+        popen.assert_called_once_with(
+            ["konsole", "-e", "journalctl", "--user", "-u", llama_tray.SERVICE, "-f"]
+        )
+
+    def test_falls_back_to_x_terminal_emulator(self):
+        with (
+            patch.object(
+                llama_tray.shutil,
+                "which",
+                side_effect=lambda name: None if name == "konsole" else "/usr/bin/xte",
+            ),
+            patch.object(llama_tray.subprocess, "Popen") as popen,
+        ):
+            llama_tray.open_logs()
+        popen.assert_called_once_with(
+            [
+                "x-terminal-emulator", "-e",
+                f"journalctl --user -u {llama_tray.SERVICE} -f",
+            ]
+        )
+
+    def test_no_terminal_does_nothing(self):
+        with (
+            patch.object(llama_tray.shutil, "which", return_value=None),
+            patch.object(llama_tray.subprocess, "Popen") as popen,
+        ):
+            llama_tray.open_logs()
+        popen.assert_not_called()
+
+
+# ------------------------------------------------------------------ _systemctl / start / stop
+class TestSystemctl(unittest.TestCase):
+    def test_systemctl_builds_correct_command(self):
+        with patch.object(llama_tray.subprocess, "run") as run:
+            run.return_value = MagicMock(returncode=0)
+            result = llama_tray._systemctl("start")
+        self.assertTrue(result)
+        run.assert_called_once_with(
+            ["systemctl", "--user", "start", llama_tray.SERVICE],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+    def test_systemctl_returns_false_on_nonzero_exit(self):
+        with patch.object(llama_tray.subprocess, "run") as run:
+            run.return_value = MagicMock(returncode=1)
+            self.assertFalse(llama_tray._systemctl("stop"))
+
+    def test_systemctl_returns_false_on_os_error(self):
+        with patch.object(
+            llama_tray.subprocess, "run", side_effect=OSError("no systemctl")
+        ):
+            self.assertFalse(llama_tray._systemctl("start"))
+
+    def test_start_server_calls_systemctl_start(self):
+        with patch.object(llama_tray, "_systemctl") as sc:
+            llama_tray.start_server()
+        sc.assert_called_once_with("start")
+
+    def test_stop_server_calls_systemctl_stop(self):
+        with patch.object(llama_tray, "_systemctl") as sc:
+            llama_tray.stop_server()
+        sc.assert_called_once_with("stop")
+
+
+# ------------------------------------------------------------------ LlamaTray
+class TestLlamaTray(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = get_app()
+
+    def _make_tray(self, running=False):
+        """Create a LlamaTray with a mocked server check.
+
+        QApplication is mocked because Qt allows only one instance per
+        process and LlamaTray.__init__ creates one itself.
+        """
+        with (
+            patch.object(
+                llama_tray, "check_server", return_value=(running, False)
+            ),
+            patch.object(llama_tray, "fetch_model_info", return_value=None),
+            patch.object(llama_tray, "fetch_kv_usage", return_value=None),
+            patch.object(llama_tray, "service_uptime_s", return_value=None),
+            patch.object(llama_tray, "QApplication", return_value=get_app()),
+        ):
+            tray = llama_tray.LlamaTray()
+        tray.timer.stop()  # stop polling during tests
+        return tray
+
+    def test_initial_state_stopped(self):
+        tray = self._make_tray(running=False)
+        self.assertFalse(tray.running)
+        self.assertEqual(tray.action_toggle.text(), "Server einschalten")
+
+    def test_initial_state_running(self):
+        tray = self._make_tray(running=True)
+        self.assertTrue(tray.running)
+        self.assertEqual(tray.action_toggle.text(), "Server ausschalten")
+
+    def test_refresh_status_updates_when_state_changes(self):
+        tray = self._make_tray(running=False)
+        with (
+            patch.object(llama_tray, "check_server", return_value=(True, False)),
+            patch.object(llama_tray, "fetch_model_info", return_value=None),
+            patch.object(llama_tray, "fetch_kv_usage", return_value=None),
+            patch.object(llama_tray, "service_uptime_s", return_value=None),
+        ):
+            tray.refresh_status()
+        self.assertTrue(tray.running)
+        self.assertEqual(tray.action_toggle.text(), "Server ausschalten")
+        self.assertEqual(tray.icon.toolTip(), "llama-server: läuft")
+
+    def test_refresh_status_keeps_state_when_unchanged(self):
+        tray = self._make_tray(running=False)
+        with patch.object(
+            llama_tray, "check_server", return_value=(False, False)
+        ):
+            tray.refresh_status()
+        self.assertFalse(tray.running)
+
+    def test_tooltip_shows_busy_state(self):
+        tray = self._make_tray(running=False)
+        with (
+            patch.object(llama_tray, "check_server", return_value=(True, True)),
+            patch.object(llama_tray, "fetch_model_info") as fetch,
+            patch.object(llama_tray, "fetch_kv_usage", return_value=None),
+            patch.object(llama_tray, "service_uptime_s", return_value=None),
+        ):
+            tray.refresh_status()
+        self.assertEqual(tray.icon.toolTip(), "llama-server: läuft, antwortet…")
+        fetch.assert_called_once()
+
+    def test_tooltip_shows_kv_usage_without_model(self):
+        tray = self._make_tray(running=False)
+        with (
+            patch.object(llama_tray, "check_server", return_value=(True, False)),
+            patch.object(
+                llama_tray,
+                "fetch_model_info",
+                return_value={"name": "Qwen3-14B.gguf", "n_ctx": 32768},
+            ),
+            patch.object(llama_tray, "service_uptime_s", return_value=None),
+            patch.object(llama_tray, "fetch_kv_usage", return_value=0.78),
+        ):
+            tray.refresh_status()
+        self.assertEqual(
+            tray.icon.toolTip(),
+            "llama-server: läuft · Kontext 78 %",
+        )
+
+    def test_info_rows_hidden_when_stopped(self):
+        tray = self._make_tray(running=False)
+        self.assertFalse(tray.action_model.isVisible())
+        self.assertFalse(tray.action_context.isVisible())
+        self.assertFalse(tray.action_uptime.isVisible())
+
+    def test_info_rows_shown_when_running(self):
+        tray = self._make_tray(running=False)
+        with (
+            patch.object(llama_tray, "check_server", return_value=(True, False)),
+            patch.object(
+                llama_tray,
+                "fetch_model_info",
+                return_value={"name": "Qwen3-14B.gguf", "n_ctx": 32768},
+            ),
+            patch.object(llama_tray, "service_uptime_s", return_value=120.0),
+            patch.object(llama_tray, "fetch_kv_usage", return_value=None),
+        ):
+            tray.refresh_status()
+        self.assertTrue(tray.action_model.isVisible())
+        self.assertEqual(tray.action_model.text(), "Modell: Qwen3-14B.gguf")
+        self.assertEqual(tray.action_context.text(), "Kontextfenster: 32768 tok")
+        self.assertEqual(tray.action_uptime.text(), "Läuft seit: 2 min")
+
+    def test_open_logs_method_delegates(self):
+        tray = self._make_tray(running=False)
+        with patch.object(llama_tray, "open_logs") as open_logs:
+            tray.open_logs()
+        open_logs.assert_called_once()
+
+    def test_toggle_starts_when_stopped(self):
+        tray = self._make_tray(running=False)
+        with (
+            patch.object(llama_tray, "start_server") as start,
+            patch.object(llama_tray.QTimer, "singleShot"),
+        ):
+            tray.toggle_server()
+        start.assert_called_once()
+
+    def test_toggle_stops_when_running(self):
+        tray = self._make_tray(running=True)
+        with (
+            patch.object(llama_tray, "stop_server") as stop,
+            patch.object(llama_tray.QTimer, "singleShot"),
+        ):
+            tray.toggle_server()
+        stop.assert_called_once()
+
+    def test_open_chat_launches_xdg_open(self):
+        tray = self._make_tray(running=False)
+        with patch.object(llama_tray.subprocess, "Popen") as popen:
+            tray.open_chat()
+        popen.assert_called_once_with(["xdg-open", llama_tray.SERVER_URL])
+
+    def test_on_activated_trigger_opens_chat(self):
+        tray = self._make_tray(running=False)
+        with patch.object(tray, "open_chat") as open_chat:
+            tray.on_activated(
+                llama_tray.QSystemTrayIcon.ActivationReason.Trigger
+            )
+        open_chat.assert_called_once()
+
+    def test_on_activated_other_reason_does_not_open_chat(self):
+        tray = self._make_tray(running=False)
+        with patch.object(tray, "open_chat") as open_chat:
+            tray.on_activated(
+                llama_tray.QSystemTrayIcon.ActivationReason.Context
+            )
+        open_chat.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

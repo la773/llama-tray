@@ -1,0 +1,374 @@
+#!/usr/bin/env python3
+"""
+Tray icon for llama-server (KDE/Wayland, PySide6).
+
+- Green "AI" icon = server running
+- Red   "AI" icon = server stopped
+- Right-click menu:
+    * Model / context usage / uptime info (only while running)
+    * Start/stop server (depending on current status)
+    * Open chat
+    * Open logs (journalctl -f in a terminal)
+"""
+
+import http.client
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from urllib.parse import urlparse
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+
+# ------------------------------------------------------------------ Configuration
+SERVER_URL = os.environ.get("LLAMA_SERVER_URL", "http://127.0.0.1:8080/")
+HEALTH_URL = SERVER_URL.rstrip("/") + "/health"
+
+# systemd user service (mirrors the ai-start/ai-stop fish functions)
+SERVICE = os.environ.get("LLAMA_SERVICE", "llama-server.service")
+
+POLL_INTERVAL_MS = 3000          # poll status every 3 s
+HEALTH_TIMEOUT_S = 1.5           # HTTP request timeout
+
+COLOR_RUNNING = "#2ecc40"        # green
+COLOR_STOPPED = "#e74c3c"        # red
+
+
+# ------------------------------------------------------------------ Icon creation
+def make_icon(running: bool) -> QIcon:
+    """Create a round icon with the letters 'AI' in green or red."""
+    size = 64
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+
+    painter = QPainter(pm)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+    color = QColor(COLOR_RUNNING if running else COLOR_STOPPED)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(color)
+    painter.drawEllipse(2, 2, size - 4, size - 4)
+
+    painter.setPen(QPen(Qt.GlobalColor.white))
+    font = QFont("Sans", 22, QFont.Weight.Bold)
+    painter.setFont(font)
+    painter.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, "AI")
+    painter.end()
+
+    return QIcon(pm)
+
+
+# ------------------------------------------------------------------ Server checks
+def check_server() -> tuple[bool, bool]:
+    """Check via /health; return (running, busy).
+
+    llama-server answers 200 {"status": "ok"} when a slot is free and
+    503 {"status": "no slot available"} when all slots are busy.
+    """
+    parsed = urlparse(HEALTH_URL)
+    host = parsed.hostname
+    if parsed.scheme not in ("http", "https") or not host:
+        return False, False
+    conn: http.client.HTTPConnection | None = None
+    try:
+        if parsed.scheme == "https":
+            conn = http.client.HTTPSConnection(
+                host, parsed.port or 443, timeout=HEALTH_TIMEOUT_S
+            )
+        else:
+            conn = http.client.HTTPConnection(
+                host, parsed.port or 80, timeout=HEALTH_TIMEOUT_S
+            )
+        conn.request("GET", parsed.path or "/")
+        resp = conn.getresponse()
+        if resp.status == 200:
+            return True, False
+        body = resp.read()
+        if resp.status == 503 and b"no slot" in body:
+            return True, True
+        return False, False
+    except (OSError, http.client.HTTPException):
+        return False, False
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def server_running() -> bool:
+    """Check via /health whether llama-server is responding."""
+    return check_server()[0]
+
+
+def _fetch_url(url: str) -> bytes | None:
+    """GET a URL and return the body, or None on any failure."""
+    parsed = urlparse(url)
+    host = parsed.hostname
+    if parsed.scheme not in ("http", "https") or not host:
+        return None
+    conn: http.client.HTTPConnection | None = None
+    try:
+        if parsed.scheme == "https":
+            conn = http.client.HTTPSConnection(
+                host, parsed.port or 443, timeout=HEALTH_TIMEOUT_S
+            )
+        else:
+            conn = http.client.HTTPConnection(
+                host, parsed.port or 80, timeout=HEALTH_TIMEOUT_S
+            )
+        conn.request("GET", parsed.path or "/")
+        resp = conn.getresponse()
+        if resp.status != 200:
+            return None
+        return resp.read()
+    except (OSError, http.client.HTTPException):
+        return None
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def fetch_model_info() -> dict | None:
+    """Fetch model name and context size from /props, or None."""
+    body = _fetch_url(SERVER_URL.rstrip("/") + "/props")
+    if body is None:
+        return None
+    try:
+        data = json.loads(body.decode("utf-8", errors="replace"))
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    model_path = data.get("model_path") or ""
+    name = os.path.basename(model_path) if model_path else None
+    # n_ctx lives in default_generation_settings, not at the top level.
+    gen = data.get("default_generation_settings")
+    n_ctx = gen.get("n_ctx") if isinstance(gen, dict) else None
+    return {"name": name, "n_ctx": n_ctx if isinstance(n_ctx, int) else None}
+
+
+def fetch_kv_usage() -> float | None:
+    """KV-cache usage ratio (0..1) from /metrics, or None if unavailable."""
+    body = _fetch_url(SERVER_URL.rstrip("/") + "/metrics")
+    if body is None:
+        return None
+    for line in body.decode("utf-8", errors="replace").splitlines():
+        if line.startswith("llama_kv_self_usage_ratio"):
+            try:
+                return float(line.split()[1])
+            except (IndexError, ValueError):
+                return None
+    return None
+
+
+def service_uptime_s() -> float | None:
+    """Uptime of the user service in seconds, or None if unavailable."""
+    try:
+        result = subprocess.run(
+            [
+                "systemctl", "--user", "show",
+                "-p", "ActiveEnterTimestampMonotonic", "--value", SERVICE,
+            ],
+            check=False, capture_output=True, text=True, timeout=10,
+        )
+        if result.returncode != 0:
+            return None
+        started_mono_us = int(result.stdout.strip())
+        if started_mono_us <= 0:
+            return None
+        return max(0.0, time.monotonic() - started_mono_us / 1_000_000)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def format_uptime(seconds: float) -> str:
+    """Format a duration in seconds for display, e.g. '2 h 15 min'."""
+    seconds = int(seconds)
+    days, rem = divmod(seconds, 86400)
+    hours, rem = divmod(rem, 3600)
+    minutes = rem // 60
+    if days:
+        return f"{days} T {hours} h"
+    if hours:
+        return f"{hours} h {minutes} min"
+    return f"{minutes} min"
+
+
+def _systemctl(*args: str) -> bool:
+    """Run systemctl --user (like ai-start/ai-stop in fish)."""
+    try:
+        result = subprocess.run(
+            ["systemctl", "--user", *args, SERVICE],
+            check=False, capture_output=True, text=True, timeout=30,
+        )
+        return result.returncode == 0
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"systemctl fehlgeschlagen: {e}", file=sys.stderr)
+        return False
+
+
+def start_server() -> None:
+    _systemctl("start")
+
+
+def stop_server() -> None:
+    _systemctl("stop")
+
+
+def open_logs() -> None:
+    """Follow the service journal in a terminal window."""
+    journal = ["journalctl", "--user", "-u", SERVICE, "-f"]
+    if shutil.which("konsole"):
+        subprocess.Popen(["konsole", "-e", *journal])
+    elif shutil.which("x-terminal-emulator"):
+        subprocess.Popen(["x-terminal-emulator", "-e", " ".join(journal)])
+    else:
+        print("Kein Terminal-Emulator gefunden", file=sys.stderr)
+
+
+# ------------------------------------------------------------------ Tray app
+class LlamaTray:
+    def __init__(self) -> None:
+        self.app = QApplication(sys.argv)
+        self.app.setQuitOnLastWindowClosed(False)
+
+        self.running = False
+        self.busy = False
+        self.model_name: str | None = None
+        self.n_ctx: int | None = None
+        self.kv_usage: float | None = None
+        self._start_mono: float | None = None  # CLOCK_MONOTONIC of service start
+        self.icon = QSystemTrayIcon(self.make_current_icon(), self.app)
+
+        self.menu = QMenu()
+        self.action_model = QAction("", self.menu)
+        self.action_context = QAction("", self.menu)
+        self.action_uptime = QAction("", self.menu)
+        for action in (self.action_model, self.action_context, self.action_uptime):
+            action.setEnabled(False)
+            action.setVisible(False)
+            self.menu.addAction(action)
+        self.menu.addSeparator()
+        self.action_toggle = QAction("Server einschalten", self.menu)
+        self.action_toggle.triggered.connect(self.toggle_server)
+        self.action_chat = QAction("Chat öffnen", self.menu)
+        self.action_chat.triggered.connect(self.open_chat)
+        self.menu.addAction(self.action_toggle)
+        self.action_logs = QAction("Logs öffnen", self.menu)
+        self.action_logs.triggered.connect(self.open_logs)
+        self.menu.addAction(self.action_logs)
+        self.icon.setContextMenu(self.menu)
+
+        self.icon.activated.connect(self.on_activated)
+        self.icon.show()
+
+        self.timer = QTimer()
+        self.timer.timeout.connect(self.refresh_status)
+        self.timer.start(POLL_INTERVAL_MS)
+        self.refresh_status()
+
+    def make_current_icon(self) -> QIcon:
+        return make_icon(self.running)
+
+    def refresh_status(self) -> None:
+        running, busy = check_server()
+        if running != self.running:
+            self.running = running
+            self.icon.setIcon(self.make_current_icon())
+            if running:
+                self._load_details()
+            else:
+                self._reset_details()
+        self.busy = busy if running else False
+        self.kv_usage = fetch_kv_usage() if running else None
+        self.icon.setToolTip(self._tooltip())
+        self.action_toggle.setText(
+            "Server ausschalten" if running else "Server einschalten"
+        )
+        self._update_info_rows()
+
+    def _load_details(self) -> None:
+        """Fetch model info and service start time (once per start)."""
+        info = fetch_model_info()
+        if info:
+            self.model_name = info["name"]
+            self.n_ctx = info["n_ctx"]
+        uptime = service_uptime_s()
+        self._start_mono = (
+            time.monotonic() - uptime if uptime is not None else None
+        )
+
+    def _reset_details(self) -> None:
+        self.model_name = None
+        self.n_ctx = None
+        self.kv_usage = None
+        self._start_mono = None
+
+    def _tooltip(self) -> str:
+        if not self.running:
+            return "llama-server: gestoppt"
+        if self.busy:
+            return "llama-server: läuft, antwortet…"
+        text = "llama-server: läuft"
+        if self.kv_usage is not None:
+            text += f" · Kontext {self.kv_usage * 100:.0f} %"
+        return text
+
+    def _update_info_rows(self) -> None:
+        info_actions = (
+            self.action_model, self.action_context, self.action_uptime,
+        )
+        if not self.running:
+            for action in info_actions:
+                action.setVisible(False)
+            return
+        self.action_model.setText(
+            f"Modell: {self.model_name}" if self.model_name
+            else "Modell: unbekannt"
+        )
+        if self.kv_usage is not None:
+            self.action_context.setText(
+                f"Kontext: {self.kv_usage * 100:.0f} %"
+            )
+        elif self.n_ctx:
+            self.action_context.setText(f"Kontextfenster: {self.n_ctx} tok")
+        else:
+            self.action_context.setText("Kontext: unbekannt")
+        if self._start_mono is not None:
+            self.action_uptime.setText(
+                "Läuft seit: "
+                + format_uptime(time.monotonic() - self._start_mono)
+            )
+        else:
+            self.action_uptime.setText("Läuft seit: unbekannt")
+        for action in info_actions:
+            action.setVisible(True)
+
+    def toggle_server(self) -> None:
+        if self.running:
+            stop_server()
+        else:
+            start_server()
+        # Re-check status immediately (with a short delay for startup)
+        QTimer.singleShot(1500, self.refresh_status)
+
+    def open_chat(self) -> None:
+        subprocess.Popen(["xdg-open", SERVER_URL])
+
+    def open_logs(self) -> None:
+        open_logs()
+
+    def on_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        # Left click also opens the chat
+        if reason == QSystemTrayIcon.ActivationReason.Trigger:
+            self.open_chat()
+
+    def run(self) -> None:
+        sys.exit(self.app.exec())
+
+
+if __name__ == "__main__":
+    LlamaTray().run()

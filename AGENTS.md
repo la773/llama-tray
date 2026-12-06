@@ -1,0 +1,71 @@
+# AGENTS.md
+
+Guidance for coding agents working in this repository.
+
+## Project overview
+
+Single-file PySide6 system tray app (`llama_tray.py`) that monitors a
+llama-server instance and can start/stop it via `systemctl --user`.
+Unit tests live in `test_llama_tray.py`.
+
+## Documentation
+
+- **After changing project files, always update the documentation files
+  (`README.md`, `AGENTS.md`) in the same change** — new features, changed
+  behavior, new endpoints, or new requirements must be reflected there.
+
+## Language conventions
+
+- **All code comments, docstrings, and documentation must be in English.**
+- User-facing UI strings in the tray app are intentionally in German
+  (e.g. "Server einschalten", "Chat öffnen") — do not translate them
+  unless asked.
+
+## Running tests
+
+```bash
+python3 -m unittest -v
+```
+
+- Use `unittest` (stdlib), not pytest — pytest is not installed.
+- Tests run headless: `QT_QPA_PLATFORM=offscreen` is set in the test module
+  before QApplication creation.
+- Only one QApplication per process: `get_app()` in the test module creates
+  it once; `LlamaTray.QApplication` is mocked in tray tests.
+- Mock all external effects: HTTP (`http.client`), `subprocess`,
+  `QTimer.singleShot`. Tests must not start services or make real requests.
+
+## Linting
+
+- Ruff is used (config-free, default rules). Watch out for:
+  - import sorting (isort): stdlib → third-party (`PySide6`) → first-party
+    (`llama_tray`)
+  - prefer parenthesized multi-context `with (...)` over nested `with`
+- Ruff binary location (if not on PATH): `~/.pi-lens/pip-tools/bin/ruff`
+
+## Architecture notes
+
+- `SERVER_URL`/`HEALTH_URL`/`SERVICE` are read from the environment at
+  import time; tests patch module attributes (e.g. `llama_tray.HEALTH_URL`)
+  rather than environment variables.
+- Status polling: `QTimer` → `refresh_status()` → `check_server()`
+  (returns `(running, busy)`; `server_running()` is a thin wrapper).
+- Extra info sources: `/props` (model name, `n_ctx` from
+  `default_generation_settings` — not top-level; fetched once per start),
+  `/metrics` (`llama_kv_self_usage_ratio`, every poll),
+  `systemctl --user show -p ActiveEnterTimestampMonotonic` (uptime, cached
+  as a monotonic timestamp — locale-independent).
+- Icon states: green = running, red = stopped (`make_icon`).
+- CI: `.github/workflows/test.yml` runs `ruff check .` and
+  `python3 -m unittest -v` on push/PR (GitHub Actions, Python 3.12).
+- Menu info rows (model/context/uptime) are disabled `QAction`s, visible
+  only while the server runs; tooltip is built in `_tooltip()`.
+- "Logs öffnen" opens `journalctl --user -u <SERVICE> -f` in konsole,
+  falling back to `x-terminal-emulator`.
+
+## Gotchas
+
+- Creating a second `QApplication` raises a shiboken RuntimeError — always
+  reuse the instance via `get_app()` or mock `QApplication`.
+- `LlamaTray.__init__` starts the polling timer and performs an immediate
+  status check; stop the timer in tests (`tray.timer.stop()`).

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Llama Server Tray
+Comment=Tray icon for llama-server (status + start/stop + chat)
+Exec=/usr/bin/python3.14 llama_tray.py
+Icon=utilities-system-monitor
+Terminal=false
+Categories=Utility;Monitor;
+X-GNOME-Autostart-Delay=5
