@@ -191,7 +191,7 @@ def format_uptime(seconds: float) -> str:
     hours, rem = divmod(rem, 3600)
     minutes = rem // 60
     if days:
-        return f"{days} T {hours} h"
+        return f"{days} d {hours} h"
     if hours:
         return f"{hours} h {minutes} min"
     return f"{minutes} min"
@@ -206,7 +206,7 @@ def _systemctl(*args: str) -> bool:
         )
         return result.returncode == 0
     except (OSError, subprocess.SubprocessError) as e:
-        print(f"systemctl fehlgeschlagen: {e}", file=sys.stderr)
+        print(f"systemctl failed: {e}", file=sys.stderr)
         return False
 
 
@@ -226,7 +226,7 @@ def open_logs() -> None:
     elif shutil.which("x-terminal-emulator"):
         subprocess.Popen(["x-terminal-emulator", "-e", " ".join(journal)])
     else:
-        print("Kein Terminal-Emulator gefunden", file=sys.stderr)
+        print("No terminal emulator found", file=sys.stderr)
 
 
 # ------------------------------------------------------------------ Tray app
@@ -252,12 +252,12 @@ class LlamaTray:
             action.setVisible(False)
             self.menu.addAction(action)
         self.menu.addSeparator()
-        self.action_toggle = QAction("Server einschalten", self.menu)
+        self.action_toggle = QAction("Start server", self.menu)
         self.action_toggle.triggered.connect(self.toggle_server)
-        self.action_chat = QAction("Chat öffnen", self.menu)
+        self.action_chat = QAction("Open chat", self.menu)
         self.action_chat.triggered.connect(self.open_chat)
         self.menu.addAction(self.action_toggle)
-        self.action_logs = QAction("Logs öffnen", self.menu)
+        self.action_logs = QAction("Open logs", self.menu)
         self.action_logs.triggered.connect(self.open_logs)
         self.menu.addAction(self.action_logs)
         self.icon.setContextMenu(self.menu)
@@ -286,7 +286,7 @@ class LlamaTray:
         self.kv_usage = fetch_kv_usage() if running else None
         self.icon.setToolTip(self._tooltip())
         self.action_toggle.setText(
-            "Server ausschalten" if running else "Server einschalten"
+            "Stop server" if running else "Start server"
         )
         self._update_info_rows()
 
@@ -309,12 +309,12 @@ class LlamaTray:
 
     def _tooltip(self) -> str:
         if not self.running:
-            return "llama-server: gestoppt"
+            return "llama-server: stopped"
         if self.busy:
-            return "llama-server: läuft, antwortet…"
-        text = "llama-server: läuft"
+            return "llama-server: running, responding…"
+        text = "llama-server: running"
         if self.kv_usage is not None:
-            text += f" · Kontext {self.kv_usage * 100:.0f} %"
+            text += f" · Context {self.kv_usage * 100:.0f}%"
         return text
 
     def _update_info_rows(self) -> None:
@@ -326,24 +326,24 @@ class LlamaTray:
                 action.setVisible(False)
             return
         self.action_model.setText(
-            f"Modell: {self.model_name}" if self.model_name
-            else "Modell: unbekannt"
+            f"Model: {self.model_name}" if self.model_name
+            else "Model: unknown"
         )
         if self.kv_usage is not None:
             self.action_context.setText(
-                f"Kontext: {self.kv_usage * 100:.0f} %"
+                f"Context: {self.kv_usage * 100:.0f}%"
             )
         elif self.n_ctx:
-            self.action_context.setText(f"Kontextfenster: {self.n_ctx} tok")
+            self.action_context.setText(f"Context: {self.n_ctx} tok")
         else:
-            self.action_context.setText("Kontext: unbekannt")
+            self.action_context.setText("Context: unknown")
         if self._start_mono is not None:
             self.action_uptime.setText(
-                "Läuft seit: "
+                "Uptime: "
                 + format_uptime(time.monotonic() - self._start_mono)
             )
         else:
-            self.action_uptime.setText("Läuft seit: unbekannt")
+            self.action_uptime.setText("Uptime: unknown")
         for action in info_actions:
             action.setVisible(True)
 

@@ -6,7 +6,7 @@ A system tray icon for [llama-server](https://github.com/ggml-org/llama.cpp)
 - 🟢 Green "AI" icon — server running
 - 🔴 Red "AI" icon — server stopped
 - Hover tooltip shows status details:
-  - busy vs. idle (`läuft, antwortet…` while a generation is running)
+  - busy vs. idle (`running, responding…` while a generation is running)
   - KV-cache (context) usage in percent
 - Right-click menu:
   - Model, context usage, and uptime info rows (only while running)
@@ -23,7 +23,7 @@ A system tray icon for [llama-server](https://github.com/ggml-org/llama.cpp)
   (mirrors the `ai-start`/`ai-stop` fish functions)
 - `xdg-open` for opening the chat
 - A terminal emulator (`konsole` or `x-terminal-emulator`) and `journalctl`
-  for the "Logs öffnen" menu entry
+  for the "Open logs" menu entry
 
 ## Usage
 

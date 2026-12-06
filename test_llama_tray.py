@@ -212,7 +212,7 @@ class TestUptime(unittest.TestCase):
     def test_format_uptime(self):
         self.assertEqual(llama_tray.format_uptime(90), "1 min")
         self.assertEqual(llama_tray.format_uptime(2 * 3600 + 15 * 60), "2 h 15 min")
-        self.assertEqual(llama_tray.format_uptime(86400 + 3 * 3600), "1 T 3 h")
+        self.assertEqual(llama_tray.format_uptime(86400 + 3 * 3600), "1 d 3 h")
 
 
 # ------------------------------------------------------------------ open_logs
@@ -318,12 +318,12 @@ class TestLlamaTray(unittest.TestCase):
     def test_initial_state_stopped(self):
         tray = self._make_tray(running=False)
         self.assertFalse(tray.running)
-        self.assertEqual(tray.action_toggle.text(), "Server einschalten")
+        self.assertEqual(tray.action_toggle.text(), "Start server")
 
     def test_initial_state_running(self):
         tray = self._make_tray(running=True)
         self.assertTrue(tray.running)
-        self.assertEqual(tray.action_toggle.text(), "Server ausschalten")
+        self.assertEqual(tray.action_toggle.text(), "Stop server")
 
     def test_refresh_status_updates_when_state_changes(self):
         tray = self._make_tray(running=False)
@@ -335,8 +335,8 @@ class TestLlamaTray(unittest.TestCase):
         ):
             tray.refresh_status()
         self.assertTrue(tray.running)
-        self.assertEqual(tray.action_toggle.text(), "Server ausschalten")
-        self.assertEqual(tray.icon.toolTip(), "llama-server: läuft")
+        self.assertEqual(tray.action_toggle.text(), "Stop server")
+        self.assertEqual(tray.icon.toolTip(), "llama-server: running")
 
     def test_refresh_status_keeps_state_when_unchanged(self):
         tray = self._make_tray(running=False)
@@ -355,7 +355,7 @@ class TestLlamaTray(unittest.TestCase):
             patch.object(llama_tray, "service_uptime_s", return_value=None),
         ):
             tray.refresh_status()
-        self.assertEqual(tray.icon.toolTip(), "llama-server: läuft, antwortet…")
+        self.assertEqual(tray.icon.toolTip(), "llama-server: running, responding…")
         fetch.assert_called_once()
 
     def test_tooltip_shows_kv_usage_without_model(self):
@@ -373,7 +373,7 @@ class TestLlamaTray(unittest.TestCase):
             tray.refresh_status()
         self.assertEqual(
             tray.icon.toolTip(),
-            "llama-server: läuft · Kontext 78 %",
+            "llama-server: running · Context 78%",
         )
 
     def test_info_rows_hidden_when_stopped(self):
@@ -396,9 +396,9 @@ class TestLlamaTray(unittest.TestCase):
         ):
             tray.refresh_status()
         self.assertTrue(tray.action_model.isVisible())
-        self.assertEqual(tray.action_model.text(), "Modell: Qwen3-14B.gguf")
-        self.assertEqual(tray.action_context.text(), "Kontextfenster: 32768 tok")
-        self.assertEqual(tray.action_uptime.text(), "Läuft seit: 2 min")
+        self.assertEqual(tray.action_model.text(), "Model: Qwen3-14B.gguf")
+        self.assertEqual(tray.action_context.text(), "Context: 32768 tok")
+        self.assertEqual(tray.action_uptime.text(), "Uptime: 2 min")
 
     def test_open_logs_method_delegates(self):
         tray = self._make_tray(running=False)

@@ -16,10 +16,8 @@ Unit tests live in `test_llama_tray.py`.
 
 ## Language conventions
 
-- **All code comments, docstrings, and documentation must be in English.**
-- User-facing UI strings in the tray app are intentionally in German
-  (e.g. "Server einschalten", "Chat öffnen") — do not translate them
-  unless asked.
+- **All code comments, docstrings, documentation, and user-facing UI
+  strings must be in English.**
 
 ## Running tests
 
@@ -60,7 +58,7 @@ python3 -m unittest -v
   `python3 -m unittest -v` on push/PR (GitHub Actions, Python 3.12).
 - Menu info rows (model/context/uptime) are disabled `QAction`s, visible
   only while the server runs; tooltip is built in `_tooltip()`.
-- "Logs öffnen" opens `journalctl --user -u <SERVICE> -f` in konsole,
+- "Open logs" opens `journalctl --user -u <SERVICE> -f` in konsole,
   falling back to `x-terminal-emulator`.
 
 ## Gotchas
