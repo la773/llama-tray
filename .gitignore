@@ -9,3 +9,6 @@ build*/
 
 # Local type-checker config (machine-specific paths)
 pyrightconfig.json
+
+# Packaging
+*.egg-info/

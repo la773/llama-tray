@@ -93,6 +93,11 @@ python3 -m unittest -v
 - Windows config comes from `LLAMA_VBS`/`LLAMA_WORKDIR`/`LLAMA_LOG_FILE`/
   `LLAMA_SERVER_EXE` (defaults under `C:\llama-cpp`); Linux config from
   `LLAMA_SERVICE`.
+- Packaging: `pyproject.toml` declares the single dependency (`PySide6`),
+  `requires-python >= 3.10`, and the `llama-tray` entry point
+  (`llama_tray:main`, a thin wrapper around `LlamaTray().run()`); bump its
+  `version` when tagging a release. The PyInstaller workflow builds
+  `llama_tray.py` directly and ignores `pyproject.toml`.
 
 ## Gotchas
 

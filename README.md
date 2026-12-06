@@ -28,8 +28,18 @@ A system tray icon for [llama-server](https://github.com/ggml-org/llama.cpp)
 
 ## Usage
 
+Run from a checkout (no install needed):
+
 ```bash
+pip install PySide6
 python3 llama_tray.py
+```
+
+Or install it as a command:
+
+```bash
+pip install .   # or: pipx install .
+llama-tray
 ```
 
 Autostart via the provided desktop file:

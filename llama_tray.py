@@ -588,5 +588,10 @@ class LlamaTray:
         sys.exit(self.app.exec())
 
 
-if __name__ == "__main__":
+def main() -> None:
+    """Entry point for the installed `llama-tray` command."""
     LlamaTray().run()
+
+
+if __name__ == "__main__":
+    main()

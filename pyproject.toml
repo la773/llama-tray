@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "llama-tray"
+version = "1.1.2"
+description = "System tray icon for llama-server: status, start/stop, chat (Linux and Windows)"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = ["PySide6"]
+
+[project.scripts]
+llama-tray = "llama_tray:main"
+
+[tool.setuptools]
+py-modules = ["llama_tray"]
