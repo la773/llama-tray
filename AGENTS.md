@@ -73,8 +73,13 @@ python3 -m unittest -v
   (`SystemdServer`/`VbsServer` via `make_server_controller()`), the log
   viewer, and the icon font (`FONT_FAMILY`). "Quit" stops the server only
   when the app owns the process (`owns_process`, i.e. Windows).
-- Windows config comes from `LLAMA_VBS`/`LLAMA_WORKDIR`/`LLAMA_LOG_FILE`
-  (defaults under `C:\llama-cpp`); Linux config from `LLAMA_SERVICE`.
+- `VbsServer` cannot track the launcher process (`wscript.exe` exits right
+  after spawning the server), so it checks liveness via the health endpoint,
+  measures uptime from the moment the app started the server, and stops it
+  with `taskkill /IM <SERVER_EXE>`.
+- Windows config comes from `LLAMA_VBS`/`LLAMA_WORKDIR`/`LLAMA_LOG_FILE`/
+  `LLAMA_SERVER_EXE` (defaults under `C:\llama-cpp`); Linux config from
+  `LLAMA_SERVICE`.
 
 ## Gotchas
 

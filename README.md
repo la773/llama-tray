@@ -42,7 +42,7 @@ cp llama-tray.desktop ~/.local/share/applications/
 ## Configuration (environment variables)
 
 | Variable           | Default                  | Description                  |
-|--------------------|--------------------------|------------------------------|
+| ------------------ | ------------------------ | ---------------------------- |
 | `LLAMA_SERVER_URL` | `http://127.0.0.1:8080/` | Base URL of the llama-server |
 | `LLAMA_SERVICE`    | `llama-server.service`   | systemd user service name    |
 
@@ -61,17 +61,18 @@ The server status is polled every 3 seconds:
 ## Windows
 
 `llama_tray.py` runs on Windows too: the platform layer starts the server via
-a hidden-window VBS script instead of `systemctl`, kills the whole process
-tree on stop, tails the log file in Windows Terminal/PowerShell, and opens
-the chat with the default browser. "Quit" also stops the server there, since
-the app owns the process.
+a hidden-window VBS script instead of `systemctl`, stops it by killing the
+server process (`taskkill /IM`), tails the log file in Windows
+Terminal/PowerShell, and opens the chat with the default browser. "Quit"
+also stops the server there, since the app owns the process.
 
-| Variable           | Default                         | Description                         |
-|--------------------|---------------------------------|-------------------------------------|
-| `LLAMA_SERVER_URL` | `http://127.0.0.1:8080/`        | Base URL of the llama-server        |
-| `LLAMA_VBS`        | `C:\llama-cpp\ai-start.vbs`     | VBS script used to start the server |
-| `LLAMA_WORKDIR`    | `C:\llama-cpp`                  | Working directory of the server     |
-| `LLAMA_LOG_FILE`   | `C:\llama-cpp\llama-server.log` | Server log file for "Open logs"     |
+| Variable           | Default                         | Description                                 |
+| ------------------ | ------------------------------- | ------------------------------------------- |
+| `LLAMA_SERVER_URL` | `http://127.0.0.1:8080/`        | Base URL of the llama-server                |
+| `LLAMA_VBS`        | `C:\llama-cpp\ai-start.vbs`     | VBS script used to start the server         |
+| `LLAMA_WORKDIR`    | `C:\llama-cpp`                  | Working directory of the server             |
+| `LLAMA_LOG_FILE`   | `C:\llama-cpp\llama-server.log` | Server log file for "Open logs"             |
+| `LLAMA_SERVER_EXE` | `llama-server.exe`              | Server process image name for "Stop server" |
 
 A standalone `.exe` is built by `.github/workflows/build-windows.yml`
 (PyInstaller, on demand via `workflow_dispatch` or on changes to
@@ -96,7 +97,7 @@ tests on every push and pull request.
 ## Project layout
 
 | File                                  | Purpose                                |
-|---------------------------------------|----------------------------------------|
+| ------------------------------------- | -------------------------------------- |
 | `llama_tray.py`                       | The tray application (Linux + Windows) |
 | `test_llama_tray.py`                  | Unit tests                             |
 | `llama-tray.desktop`                  | Desktop entry for autostart            |

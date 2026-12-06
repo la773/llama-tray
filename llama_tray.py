@@ -15,9 +15,10 @@ Tray icon for llama-server (Linux/KDE/Wayland and Windows, PySide6).
 Server control is platform-specific:
     * Linux:   systemctl --user (mirrors the ai-start/ai-stop fish
                functions); uptime from the service start timestamp.
-    * Windows: ai-start.vbs hidden launcher; kills the whole
-               process tree on stop; uptime from the process start time.
-               "Quit" also stops the server, since this app owns it.
+    * Windows: ai-start.vbs hidden launcher; stops the server by
+               killing its process (taskkill /IM); uptime from the
+               moment the app started it. "Quit" also stops the
+               server, since this app owns it.
 
 Requires: pip install PySide6
 """
@@ -52,6 +53,8 @@ SERVICE = os.environ.get("LLAMA_SERVICE", "llama-server.service")
 VBS_FILE = os.environ.get("LLAMA_VBS", r"C:\llama-cpp\ai-start.vbs")
 WORKDIR = os.environ.get("LLAMA_WORKDIR", r"C:\llama-cpp")
 LOG_FILE = os.environ.get("LLAMA_LOG_FILE", r"C:\llama-cpp\llama-server.log")
+# Image name of the server process; "Stop server" kills it via taskkill /IM.
+SERVER_EXE = os.environ.get("LLAMA_SERVER_EXE", "llama-server.exe")
 
 POLL_INTERVAL_MS = 3000          # poll status every 3 s
 HEALTH_TIMEOUT_S = 1.5           # HTTP request timeout
@@ -262,47 +265,43 @@ class SystemdServer:
 class VbsServer:
     """Starts/stops llama-server via ai-start.vbs (Windows).
 
-    Replaces systemctl: starts the hidden launcher and kills the whole
-    process tree (wscript.exe -> cmd.exe -> llama-server.exe) on stop.
+    The VBS launcher spawns the server with WScript.Shell.Run(..., 0,
+    False) and then exits immediately, so the launcher process cannot be
+    used to track the server. "Stop" therefore kills the server process
+    by image name (taskkill /IM), and uptime is measured from the moment
+    this app started it.
     """
 
     owns_process = True
 
     def __init__(self) -> None:
-        self.proc: subprocess.Popen | None = None
         self.started_mono: float | None = None
 
     def start(self) -> None:
-        if self.proc is not None and self.proc.poll() is None:
+        if server_running():
             return  # already running
         vbs = os.path.expandvars(VBS_FILE)
         if not os.path.exists(vbs):
             print(f"ai-start.vbs not found: {vbs}", file=sys.stderr)
             return
-        self.proc = subprocess.Popen(
+        subprocess.Popen(
             ["wscript.exe", "//B", vbs],
             cwd=os.path.expandvars(WORKDIR),
         )
         self.started_mono = time.monotonic()
 
     def stop(self) -> None:
-        if self.proc is None or self.proc.poll() is not None:
-            self.proc = None
-            return
+        # The VBS launcher has already exited, so kill the server process
+        # itself by image name (together with its whole process tree).
         subprocess.run(
-            ["taskkill", "/PID", str(self.proc.pid), "/T", "/F"],
+            ["taskkill", "/IM", SERVER_EXE, "/T", "/F"],
             check=False,
             capture_output=True,
         )
-        self.proc = None
         self.started_mono = None
 
     def uptime_s(self) -> float | None:
-        if (
-            self.proc is None
-            or self.proc.poll() is not None
-            or self.started_mono is None
-        ):
+        if self.started_mono is None:
             return None
         return max(0.0, time.monotonic() - self.started_mono)
 

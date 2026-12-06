@@ -362,13 +362,9 @@ class TestSystemctl(unittest.TestCase):
 
 # ------------------------------------------------------------------ VbsServer (Windows)
 class TestVbsServer(unittest.TestCase):
-    def _make_server(self, proc=None):
-        server = llama_tray.VbsServer()
-        server.proc = proc
-        return server
-
     def test_start_launches_wscript_with_vbs(self):
         with (
+            patch.object(llama_tray, "server_running", return_value=False),
             patch.object(llama_tray.os.path, "exists", return_value=True),
             patch.object(llama_tray.subprocess, "Popen") as popen,
             patch.object(llama_tray.time, "monotonic", return_value=42.0),
@@ -383,54 +379,43 @@ class TestVbsServer(unittest.TestCase):
 
     def test_start_does_nothing_when_vbs_missing(self):
         with (
+            patch.object(llama_tray, "server_running", return_value=False),
             patch.object(llama_tray.os.path, "exists", return_value=False),
             patch.object(llama_tray.subprocess, "Popen") as popen,
         ):
             server = llama_tray.VbsServer()
             server.start()
         popen.assert_not_called()
-        self.assertIsNone(server.proc)
+        self.assertIsNone(server.started_mono)
 
     def test_start_does_nothing_when_already_running(self):
-        proc = MagicMock()
-        proc.poll.return_value = None  # still running
-        with patch.object(llama_tray.subprocess, "Popen") as popen:
-            self._make_server(proc).start()
+        with (
+            patch.object(llama_tray, "server_running", return_value=True),
+            patch.object(llama_tray.subprocess, "Popen") as popen,
+        ):
+            llama_tray.VbsServer().start()
         popen.assert_not_called()
 
-    def test_stop_kills_whole_process_tree(self):
-        proc = MagicMock()
-        proc.poll.return_value = None
-        proc.pid = 1234
+    def test_stop_kills_server_by_image_name(self):
         with patch.object(llama_tray.subprocess, "run") as run:
-            server = self._make_server(proc)
+            server = llama_tray.VbsServer()
+            server.started_mono = 100.0
             server.stop()
         run.assert_called_once_with(
-            ["taskkill", "/PID", "1234", "/T", "/F"],
+            ["taskkill", "/IM", llama_tray.SERVER_EXE, "/T", "/F"],
             check=False,
             capture_output=True,
         )
-        self.assertIsNone(server.proc)
-
-    def test_stop_does_nothing_when_not_running(self):
-        with patch.object(llama_tray.subprocess, "run") as run:
-            server = self._make_server(None)
-            server.stop()
-        run.assert_not_called()
+        self.assertIsNone(server.started_mono)
 
     def test_uptime_s_computes_elapsed(self):
-        proc = MagicMock()
-        proc.poll.return_value = None
         with patch.object(llama_tray.time, "monotonic", return_value=105.0):
-            server = self._make_server(proc)
+            server = llama_tray.VbsServer()
             server.started_mono = 100.0
             self.assertAlmostEqual(server.uptime_s(), 5.0)  # type: ignore[arg-type]
 
-    def test_uptime_s_none_when_process_gone(self):
-        proc = MagicMock()
-        proc.poll.return_value = 0  # exited
-        server = self._make_server(proc)
-        server.started_mono = 100.0
+    def test_uptime_s_none_when_not_started(self):
+        server = llama_tray.VbsServer()
         self.assertIsNone(server.uptime_s())
 
     def test_vbs_server_owns_process(self):
