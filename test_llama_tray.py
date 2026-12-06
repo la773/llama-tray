@@ -4,6 +4,7 @@
 import http.client
 import json
 import os
+import time
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -466,7 +467,9 @@ class TestLlamaTray(unittest.TestCase):
         """Create a LlamaTray with a mocked server check.
 
         QApplication is mocked because Qt allows only one instance per
-        process and LlamaTray.__init__ creates one itself.
+        process and LlamaTray.__init__ creates one itself. The initial
+        async poll is awaited inside the patch context so the mocked
+        functions are the ones the worker thread calls.
         """
         with (
             patch.object(
@@ -478,8 +481,18 @@ class TestLlamaTray(unittest.TestCase):
             patch.object(llama_tray, "QApplication", return_value=get_app()),
         ):
             tray = llama_tray.LlamaTray()
-        tray.timer.stop()  # stop polling during tests
+            tray.timer.stop()  # stop polling during tests
+            self._wait_for_poll(tray)
         return tray
+
+    def _wait_for_poll(self, tray, timeout=5.0):
+        """Spin the event loop until an async poll has been applied."""
+        deadline = time.monotonic() + timeout
+        while tray._poll_in_flight and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(0.005)
+        self.app.processEvents()
+        self.assertFalse(tray._poll_in_flight)
 
     def test_initial_state_stopped(self):
         tray = self._make_tray(running=False)
@@ -500,6 +513,7 @@ class TestLlamaTray(unittest.TestCase):
             patch.object(llama_tray, "service_uptime_s", return_value=None),
         ):
             tray.refresh_status()
+            self._wait_for_poll(tray)
         self.assertTrue(tray.running)
         self.assertEqual(tray.action_toggle.text(), "Stop server")
         self.assertEqual(tray.icon.toolTip(), "llama-server: running")
@@ -510,6 +524,7 @@ class TestLlamaTray(unittest.TestCase):
             llama_tray, "check_server", return_value=(False, False)
         ):
             tray.refresh_status()
+            self._wait_for_poll(tray)
         self.assertFalse(tray.running)
 
     def test_tooltip_shows_busy_state(self):
@@ -521,6 +536,7 @@ class TestLlamaTray(unittest.TestCase):
             patch.object(llama_tray, "service_uptime_s", return_value=None),
         ):
             tray.refresh_status()
+            self._wait_for_poll(tray)
         self.assertEqual(tray.icon.toolTip(), "llama-server: running, responding…")
         fetch.assert_called_once()
 
@@ -537,6 +553,7 @@ class TestLlamaTray(unittest.TestCase):
             patch.object(llama_tray, "fetch_kv_usage", return_value=0.78),
         ):
             tray.refresh_status()
+            self._wait_for_poll(tray)
         self.assertEqual(
             tray.icon.toolTip(),
             "llama-server: running · Context 78%",
@@ -561,6 +578,7 @@ class TestLlamaTray(unittest.TestCase):
             patch.object(llama_tray, "fetch_kv_usage", return_value=None),
         ):
             tray.refresh_status()
+            self._wait_for_poll(tray)
         self.assertTrue(tray.action_model.isVisible())
         self.assertEqual(tray.action_model.text(), "Model: Qwen3-14B.gguf")
         self.assertEqual(tray.action_context.text(), "Context: 32768 tok")

@@ -33,7 +33,15 @@ import time
 import webbrowser
 from urllib.parse import urlparse
 
-from PySide6.QtCore import QPointF, Qt, QTimer
+from PySide6.QtCore import (
+    QObject,
+    QPointF,
+    QRunnable,
+    Qt,
+    QThreadPool,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -370,6 +378,33 @@ def open_logs() -> None:
 
 
 # ------------------------------------------------------------------ Tray app
+class _PollWorker(QRunnable):
+    """Runs the blocking status fetches off the GUI thread.
+
+    The HTTP checks use plain ``http.client`` with timeouts; on the main
+    thread they would freeze the tray menu whenever the server is slow or
+    unreachable. Results are delivered back via a queued signal.
+    """
+
+    class Signals(QObject):
+        # running, busy, kv_usage, model info
+        finished = Signal(bool, bool, object, object)
+
+    def __init__(self, was_running: bool) -> None:
+        super().__init__()
+        self._was_running = was_running
+        self.signals = self.Signals()
+
+    def run(self) -> None:
+        running, busy = check_server()
+        kv = fetch_kv_usage() if running else None
+        # Model info only changes with the server; fetch it once per start.
+        info = (
+            fetch_model_info() if running and not self._was_running else None
+        )
+        self.signals.finished.emit(running, busy, kv, info)
+
+
 class LlamaTray:
     def __init__(self) -> None:
         self.app = QApplication(sys.argv)
@@ -381,6 +416,8 @@ class LlamaTray:
         self.n_ctx: int | None = None
         self.kv_usage: float | None = None
         self._start_mono: float | None = None  # CLOCK_MONOTONIC of server start
+        self._poll_in_flight = False  # guard against overlapping polls
+        self._poll_worker: _PollWorker | None = None  # keep refs alive
         self.server = make_server_controller()
         self.icon = QSystemTrayIcon(self.make_current_icon(), self.app)
 
@@ -425,25 +462,42 @@ class LlamaTray:
         return make_icon(self.running)
 
     def refresh_status(self) -> None:
-        running, busy = check_server()
+        """Kick off an async status poll; results arrive in _apply_status."""
+        if self._poll_in_flight:
+            return  # previous poll still running; skip to avoid pile-up
+        self._poll_in_flight = True
+        # Keep a Python reference: the pool owns the C++ runnable, but the
+        # worker's signals QObject must not be garbage-collected mid-poll.
+        self._poll_worker = _PollWorker(self.running)
+        self._poll_worker.signals.finished.connect(self._apply_status)
+        QThreadPool.globalInstance().start(self._poll_worker)
+
+    def _apply_status(
+        self,
+        running: bool,
+        busy: bool,
+        kv_usage: float | None,
+        info: dict | None,
+    ) -> None:
+        """Apply one poll result on the GUI thread."""
+        self._poll_in_flight = False
         if running != self.running:
             self.running = running
             self.icon.setIcon(self.make_current_icon())
             if running:
-                self._load_details()
+                self._load_details(info)
             else:
                 self._reset_details()
         self.busy = busy if running else False
-        self.kv_usage = fetch_kv_usage() if running else None
+        self.kv_usage = kv_usage if running else None
         self.icon.setToolTip(self._tooltip())
         self.action_toggle.setText(
             "Stop server" if running else "Start server"
         )
         self._update_info_rows()
 
-    def _load_details(self) -> None:
-        """Fetch model info and server start time (once per start)."""
-        info = fetch_model_info()
+    def _load_details(self, info: dict | None = None) -> None:
+        """Record model info (fetched by the poll) and the server start time."""
         if info:
             self.model_name = info["name"]
             self.n_ctx = info["n_ctx"]
@@ -524,6 +578,8 @@ class LlamaTray:
         # systemd service on Linux is managed independently.
         if self.server.owns_process:
             self.server.stop()
+        # Let any in-flight poll finish before the process exits.
+        QThreadPool.globalInstance().waitForDone(2000)
         self.icon.hide()
         self.app.quit()
 

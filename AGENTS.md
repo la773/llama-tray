@@ -52,8 +52,15 @@ python3 -m unittest -v
 - `SERVER_URL`/`HEALTH_URL`/`SERVICE` are read from the environment at
   import time; tests patch module attributes (e.g. `llama_tray.HEALTH_URL`)
   rather than environment variables.
-- Status polling: `QTimer` → `refresh_status()` → `check_server()`
-  (returns `(running, busy)`; `server_running()` is a thin wrapper).
+- Status polling: `QTimer` → `refresh_status()`, which hands the blocking
+  HTTP checks (`check_server()`, `/metrics`, `/props`) to a `_PollWorker`
+  (`QRunnable` on the global `QThreadPool`) so a slow or unreachable server
+  can never freeze the tray menu. Results come back via a queued signal to
+  `_apply_status()` on the GUI thread; an `_poll_in_flight` guard skips
+  overlapping polls. The worker reference is kept on the tray because the
+  pool owns only the C++ runnable — dropping the Python wrapper would
+  garbage-collect its signals QObject mid-poll. `server_running()` is a
+  thin wrapper around `check_server()` for the synchronous callers.
 - Extra info sources: `/props` (model name, `n_ctx` from
   `default_generation_settings` — not top-level; fetched once per start),
   `/metrics` (`llama_kv_self_usage_ratio`, every poll),
