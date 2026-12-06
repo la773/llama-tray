@@ -40,6 +40,8 @@ python3 -m unittest -v
     (`llama_tray`)
   - prefer parenthesized multi-context `with (...)` over nested `with`
 - Ruff binary location (if not on PATH): `~/.pi-lens/pip-tools/bin/ruff`
+- Basic formatting (charset, line endings, indentation) is defined in
+  `.editorconfig`; keep it consistent when touching files.
 
 ## Architecture notes
 

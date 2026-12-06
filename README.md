@@ -83,3 +83,4 @@ tests on every push and pull request.
 | `llama-tray.desktop`          | Desktop entry for autostart      |
 | `.github/workflows/test.yml`  | CI: ruff + unittest on push      |
 | `AGENTS.md`                   | Conventions for coding agents    |
+| `.editorconfig`               | Editor formatting conventions    |
