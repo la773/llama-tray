@@ -1,14 +1,25 @@
 #!/usr/bin/env python3
 """
-Tray icon for llama-server (KDE/Wayland, PySide6).
+Tray icon for llama-server (Linux/KDE/Wayland and Windows, PySide6).
 
 - Green "AI" icon = server running
 - Red   "AI" icon = server stopped
+- Left click: open chat UI
 - Right-click menu:
     * Model / context usage / uptime info (only while running)
     * Start/stop server (depending on current status)
     * Open chat
-    * Open logs (journalctl -f in a terminal)
+    * Open logs (journalctl -f on Linux, live tail on Windows)
+    * Quit
+
+Server control is platform-specific:
+    * Linux:   systemctl --user (mirrors the ai-start/ai-stop fish
+               functions); uptime from the service start timestamp.
+    * Windows: ai-start.vbs hidden launcher; kills the whole
+               process tree on stop; uptime from the process start time.
+               "Quit" also stops the server, since this app owns it.
+
+Requires: pip install PySide6
 """
 
 import http.client
@@ -18,18 +29,29 @@ import shutil
 import subprocess
 import sys
 import time
+import webbrowser
 from urllib.parse import urlparse
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
+IS_WINDOWS = sys.platform == "win32"
+
 # ------------------------------------------------------------------ Configuration
 SERVER_URL = os.environ.get("LLAMA_SERVER_URL", "http://127.0.0.1:8080/")
 HEALTH_URL = SERVER_URL.rstrip("/") + "/health"
 
-# systemd user service (mirrors the ai-start/ai-stop fish functions)
+# Linux: systemd user service (mirrors the ai-start/ai-stop fish functions)
 SERVICE = os.environ.get("LLAMA_SERVICE", "llama-server.service")
+
+# Windows: hidden launcher (WScript.Shell.Run "...", 0, False) and its
+# working directory; the log file is tailed by "Open logs" (only works if
+# the launcher redirects its output there, e.g.
+# llama-server.exe ... >> log 2>&1).
+VBS_FILE = os.environ.get("LLAMA_VBS", r"C:\llama-cpp\ai-start.vbs")
+WORKDIR = os.environ.get("LLAMA_WORKDIR", r"C:\llama-cpp")
+LOG_FILE = os.environ.get("LLAMA_LOG_FILE", r"C:\llama-cpp\llama-server.log")
 
 POLL_INTERVAL_MS = 3000          # poll status every 3 s
 HEALTH_TIMEOUT_S = 1.5           # HTTP request timeout
@@ -38,6 +60,8 @@ COLOR_RUNNING = "#2ecc40"        # green
 COLOR_STOPPED = "#e74c3c"        # red
 COLOR_RUNNING_TEXT = "#0a4515"   # dark green text, readable on COLOR_RUNNING (contrast 5.2:1)
 COLOR_STOPPED_TEXT = "#2b0805"   # dark red text, readable on COLOR_STOPPED (contrast 4.8:1)
+
+FONT_FAMILY = "Segoe UI" if IS_WINDOWS else "Sans"
 
 
 # ------------------------------------------------------------------ Icon creation
@@ -59,7 +83,7 @@ def make_icon(running: bool) -> QIcon:
     # of the circle color for the text instead.
     text_color = COLOR_RUNNING_TEXT if running else COLOR_STOPPED_TEXT
     painter.setPen(QPen(text_color))
-    font = QFont("Sans", 22, QFont.Weight.Bold)
+    font = QFont(FONT_FAMILY, 22, QFont.Weight.Bold)
     painter.setFont(font)
     painter.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, "AI")
     painter.end()
@@ -169,6 +193,20 @@ def fetch_kv_usage() -> float | None:
     return None
 
 
+def format_uptime(seconds: float) -> str:
+    """Format a duration in seconds for display, e.g. '2 h 15 min'."""
+    seconds = int(seconds)
+    days, rem = divmod(seconds, 86400)
+    hours, rem = divmod(rem, 3600)
+    minutes = rem // 60
+    if days:
+        return f"{days} d {hours} h"
+    if hours:
+        return f"{hours} h {minutes} min"
+    return f"{minutes} min"
+
+
+# ------------------------------------------------------------------ Linux server control
 def service_uptime_s() -> float | None:
     """Uptime of the user service in seconds, or None if unavailable."""
     try:
@@ -189,19 +227,6 @@ def service_uptime_s() -> float | None:
         return None
 
 
-def format_uptime(seconds: float) -> str:
-    """Format a duration in seconds for display, e.g. '2 h 15 min'."""
-    seconds = int(seconds)
-    days, rem = divmod(seconds, 86400)
-    hours, rem = divmod(rem, 3600)
-    minutes = rem // 60
-    if days:
-        return f"{days} d {hours} h"
-    if hours:
-        return f"{hours} h {minutes} min"
-    return f"{minutes} min"
-
-
 def _systemctl(*args: str) -> bool:
     """Run systemctl --user (like ai-start/ai-stop in fish)."""
     try:
@@ -215,15 +240,80 @@ def _systemctl(*args: str) -> bool:
         return False
 
 
-def start_server() -> None:
-    _systemctl("start")
+# ------------------------------------------------------------------ Server controllers
+class SystemdServer:
+    """Controls the server via systemctl --user (Linux).
+
+    The service is managed outside this app, so "Quit" does not stop it.
+    """
+
+    owns_process = False
+
+    def start(self) -> None:
+        _systemctl("start")
+
+    def stop(self) -> None:
+        _systemctl("stop")
+
+    def uptime_s(self) -> float | None:
+        return service_uptime_s()
 
 
-def stop_server() -> None:
-    _systemctl("stop")
+class VbsServer:
+    """Starts/stops llama-server via ai-start.vbs (Windows).
+
+    Replaces systemctl: starts the hidden launcher and kills the whole
+    process tree (wscript.exe -> cmd.exe -> llama-server.exe) on stop.
+    """
+
+    owns_process = True
+
+    def __init__(self) -> None:
+        self.proc: subprocess.Popen | None = None
+        self.started_mono: float | None = None
+
+    def start(self) -> None:
+        if self.proc is not None and self.proc.poll() is None:
+            return  # already running
+        vbs = os.path.expandvars(VBS_FILE)
+        if not os.path.exists(vbs):
+            print(f"ai-start.vbs not found: {vbs}", file=sys.stderr)
+            return
+        self.proc = subprocess.Popen(
+            ["wscript.exe", "//B", vbs],
+            cwd=os.path.expandvars(WORKDIR),
+        )
+        self.started_mono = time.monotonic()
+
+    def stop(self) -> None:
+        if self.proc is None or self.proc.poll() is not None:
+            self.proc = None
+            return
+        subprocess.run(
+            ["taskkill", "/PID", str(self.proc.pid), "/T", "/F"],
+            check=False,
+            capture_output=True,
+        )
+        self.proc = None
+        self.started_mono = None
+
+    def uptime_s(self) -> float | None:
+        if (
+            self.proc is None
+            or self.proc.poll() is not None
+            or self.started_mono is None
+        ):
+            return None
+        return max(0.0, time.monotonic() - self.started_mono)
 
 
-def open_logs() -> None:
+def make_server_controller() -> SystemdServer | VbsServer:
+    """Return the platform-appropriate server controller."""
+    return VbsServer() if IS_WINDOWS else SystemdServer()
+
+
+# ------------------------------------------------------------------ Open logs
+def _open_logs_linux() -> None:
     """Follow the service journal in a terminal window."""
     journal = ["journalctl", "--user", "-u", SERVICE, "-f"]
     if shutil.which("konsole"):
@@ -232,6 +322,34 @@ def open_logs() -> None:
         subprocess.Popen(["x-terminal-emulator", "-e", " ".join(journal)])
     else:
         print("No terminal emulator found", file=sys.stderr)
+
+
+def _open_logs_windows() -> None:
+    """Live-tail the log file in Windows Terminal / PowerShell."""
+    log_path = os.path.expandvars(LOG_FILE)
+    if not os.path.exists(log_path):
+        print(f"Log file not found: {log_path}", file=sys.stderr)
+        return
+    cmd = f"Get-Content -Path '{log_path}' -Wait -Tail 50"
+    for term in ("wt", "powershell"):
+        try:
+            if term == "wt":
+                subprocess.Popen(
+                    ["wt", "powershell", "-NoExit", "-Command", cmd]
+                )
+            else:
+                subprocess.Popen(["powershell", "-NoExit", "-Command", cmd])
+            return
+        except FileNotFoundError:
+            continue
+
+
+def open_logs() -> None:
+    """Open the server log in a terminal window (platform-specific)."""
+    if IS_WINDOWS:
+        _open_logs_windows()
+    else:
+        _open_logs_linux()
 
 
 # ------------------------------------------------------------------ Tray app
@@ -245,7 +363,8 @@ class LlamaTray:
         self.model_name: str | None = None
         self.n_ctx: int | None = None
         self.kv_usage: float | None = None
-        self._start_mono: float | None = None  # CLOCK_MONOTONIC of service start
+        self._start_mono: float | None = None  # CLOCK_MONOTONIC of server start
+        self.server = make_server_controller()
         self.icon = QSystemTrayIcon(self.make_current_icon(), self.app)
 
         self.menu = QMenu()
@@ -265,6 +384,10 @@ class LlamaTray:
         self.action_logs = QAction("Open logs", self.menu)
         self.action_logs.triggered.connect(self.open_logs)
         self.menu.addAction(self.action_logs)
+        self.menu.addSeparator()
+        self.action_quit = QAction("Quit", self.menu)
+        self.action_quit.triggered.connect(self.quit)
+        self.menu.addAction(self.action_quit)
         self.icon.setContextMenu(self.menu)
 
         self.icon.activated.connect(self.on_activated)
@@ -296,12 +419,12 @@ class LlamaTray:
         self._update_info_rows()
 
     def _load_details(self) -> None:
-        """Fetch model info and service start time (once per start)."""
+        """Fetch model info and server start time (once per start)."""
         info = fetch_model_info()
         if info:
             self.model_name = info["name"]
             self.n_ctx = info["n_ctx"]
-        uptime = service_uptime_s()
+        uptime = self.server.uptime_s()
         self._start_mono = (
             time.monotonic() - uptime if uptime is not None else None
         )
@@ -354,14 +477,16 @@ class LlamaTray:
 
     def toggle_server(self) -> None:
         if self.running:
-            stop_server()
+            self.server.stop()
         else:
-            start_server()
+            self.server.start()
         # Re-check status immediately (with a short delay for startup)
         QTimer.singleShot(1500, self.refresh_status)
 
     def open_chat(self) -> None:
-        subprocess.Popen(["xdg-open", SERVER_URL])
+        # Opens the URL in the default browser (xdg-open on Linux,
+        # os.startfile on Windows).
+        webbrowser.open(SERVER_URL)
 
     def open_logs(self) -> None:
         open_logs()
@@ -370,6 +495,14 @@ class LlamaTray:
         # Left click also opens the chat
         if reason == QSystemTrayIcon.ActivationReason.Trigger:
             self.open_chat()
+
+    def quit(self) -> None:
+        # Only stop the server if this app started it (Windows); the
+        # systemd service on Linux is managed independently.
+        if self.server.owns_process:
+            self.server.stop()
+        self.icon.hide()
+        self.app.quit()
 
     def run(self) -> None:
         sys.exit(self.app.exec())

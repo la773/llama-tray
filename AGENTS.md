@@ -4,9 +4,13 @@ Guidance for coding agents working in this repository.
 
 ## Project overview
 
-Single-file PySide6 system tray app (`llama_tray.py`) that monitors a
-llama-server instance and can start/stop it via `systemctl --user`.
-Unit tests live in `test_llama_tray.py`.
+PySide6 system tray app (`llama_tray.py`) that monitors a llama-server
+instance and can start/stop it. Server control is platform-specific:
+`systemctl --user` on Linux, a VBS launcher + process-tree kill on Windows
+(behind the `IS_WINDOWS` flag and the `SystemdServer`/`VbsServer`
+controllers). The Windows build is packaged into a standalone `.exe` by
+`.github/workflows/build-windows.yml` (PyInstaller). Unit tests live in
+`test_llama_tray.py` and cover both platform branches.
 
 ## Documentation
 
@@ -63,7 +67,14 @@ python3 -m unittest -v
 - Menu info rows (model/context/uptime) are disabled `QAction`s, visible
   only while the server runs; tooltip is built in `_tooltip()`.
 - "Open logs" opens `journalctl --user -u <SERVICE> -f` in konsole,
-  falling back to `x-terminal-emulator`.
+  falling back to `x-terminal-emulator`; on Windows it live-tails
+  `LOG_FILE` in `wt`/PowerShell (`open_logs()` dispatches on `IS_WINDOWS`).
+- Platform layer: `IS_WINDOWS` selects the server controller
+  (`SystemdServer`/`VbsServer` via `make_server_controller()`), the log
+  viewer, and the icon font (`FONT_FAMILY`). "Quit" stops the server only
+  when the app owns the process (`owns_process`, i.e. Windows).
+- Windows config comes from `LLAMA_VBS`/`LLAMA_WORKDIR`/`LLAMA_LOG_FILE`
+  (defaults under `C:\llama-cpp`); Linux config from `LLAMA_SERVICE`.
 
 ## Gotchas
 
