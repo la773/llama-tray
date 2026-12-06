@@ -33,8 +33,17 @@ import time
 import webbrowser
 from urllib.parse import urlparse
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtCore import QPointF, Qt, QTimer
+from PySide6.QtGui import (
+    QAction,
+    QColor,
+    QFont,
+    QFontMetricsF,
+    QIcon,
+    QPainter,
+    QPen,
+    QPixmap,
+)
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 IS_WINDOWS = sys.platform == "win32"
@@ -65,6 +74,7 @@ COLOR_RUNNING_TEXT = "#0a4515"   # dark green text, readable on COLOR_RUNNING (c
 COLOR_STOPPED_TEXT = "#2b0805"   # dark red text, readable on COLOR_STOPPED (contrast 4.8:1)
 
 FONT_FAMILY = "Segoe UI" if IS_WINDOWS else "Sans"
+ICON_FONT_PX = 40               # "AI" glyph size in px (fixed, DPI-independent)
 
 
 # ------------------------------------------------------------------ Icon creation
@@ -86,9 +96,17 @@ def make_icon(running: bool) -> QIcon:
     # of the circle color for the text instead.
     text_color = COLOR_RUNNING_TEXT if running else COLOR_STOPPED_TEXT
     painter.setPen(QPen(text_color))
-    font = QFont(FONT_FAMILY, 22, QFont.Weight.Bold)
+    font = QFont(FONT_FAMILY)
+    font.setPixelSize(ICON_FONT_PX)
+    font.setBold(True)
     painter.setFont(font)
-    painter.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, "AI")
+    # AlignCenter centers the full line box (ascent + descent); "AI" has no
+    # descenders, so the ink would sit below the circle's center. Place the
+    # baseline so the cap-height ink block is centered instead.
+    metrics = QFontMetricsF(font)
+    x = (size - metrics.horizontalAdvance("AI")) / 2
+    y = (size + metrics.capHeight()) / 2
+    painter.drawText(QPointF(x, y), "AI")
     painter.end()
 
     return QIcon(pm)
@@ -367,6 +385,12 @@ class LlamaTray:
         self.icon = QSystemTrayIcon(self.make_current_icon(), self.app)
 
         self.menu = QMenu()
+        # Windows tray menus render smaller than the KDE ones; bump the
+        # system font slightly so the menu stays comfortable to read.
+        menu_font = self.app.font()
+        if menu_font.pointSize() > 0:
+            menu_font.setPointSize(menu_font.pointSize() + 2)
+            self.menu.setFont(menu_font)
         self.action_model = QAction("", self.menu)
         self.action_context = QAction("", self.menu)
         self.action_uptime = QAction("", self.menu)

@@ -61,11 +61,17 @@ python3 -m unittest -v
   as a monotonic timestamp — locale-independent).
 - Icon states: green = running, red = stopped (`make_icon`); text uses a
   dark shade of the circle color (`COLOR_RUNNING_TEXT`/`COLOR_STOPPED_TEXT`)
-  for readable contrast.
+  for readable contrast. The "AI" glyphs use a fixed pixel size
+  (`ICON_FONT_PX`) so they stay legible when the tray icon is scaled down.
+  The baseline is positioned manually (cap-height centering via
+  `QFontMetricsF`) because `AlignCenter` centers the full line box and
+  "AI" has no descenders, which would push the ink below center.
 - CI: `.github/workflows/test.yml` runs `ruff check .` and
   `python3 -m unittest -v` on push/PR (GitHub Actions, Python 3.12).
 - Menu info rows (model/context/uptime) are disabled `QAction`s, visible
-  only while the server runs; tooltip is built in `_tooltip()`.
+  only while the server runs; tooltip is built in `_tooltip()`. The menu
+  font is bumped 2pt above the system default so it stays readable (Windows
+  tray menus render smaller than KDE's).
 - "Open logs" opens `journalctl --user -u <SERVICE> -f` in konsole,
   falling back to `x-terminal-emulator`; on Windows it live-tails
   `LOG_FILE` in `wt`/PowerShell (`open_logs()` dispatches on `IS_WINDOWS`).

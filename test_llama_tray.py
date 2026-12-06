@@ -75,6 +75,25 @@ class TestMakeIcon(unittest.TestCase):
         # White text must not be used on the red circle.
         self.assertNotIn((255, 255, 255), colors)
 
+    def test_icon_text_is_vertically_centered(self):
+        image = llama_tray.make_icon(True).pixmap(64, 64).toImage()
+        circle = QColor(llama_tray.COLOR_RUNNING)
+        text = QColor(llama_tray.COLOR_RUNNING_TEXT)
+        # Ink pixels sit between circle and text color; split the difference
+        # on the green channel (circle ~204, text ~69).
+        threshold = (circle.green() + text.green()) // 2
+        min_y, max_y = image.height(), -1
+        for y in range(image.height()):
+            for x in range(image.width()):
+                c = image.pixelColor(x, y)
+                if c.alpha() > 0 and c.green() < threshold:
+                    min_y = min(min_y, y)
+                    max_y = max(max_y, y)
+        self.assertGreaterEqual(max_y, min_y)
+        # The circle spans the full canvas; the ink center must match the
+        # canvas center (31.5) within antialiasing tolerance.
+        self.assertLessEqual(abs((min_y + max_y) / 2 - 31.5), 2)
+
 
 # ------------------------------------------------------------------ server_running
 class TestServerRunning(unittest.TestCase):
