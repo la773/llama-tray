@@ -7,6 +7,7 @@ import os
 import unittest
 from unittest.mock import MagicMock, patch
 
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication
 
 import llama_tray
@@ -46,6 +47,33 @@ class TestMakeIcon(unittest.TestCase):
         running = llama_tray.make_icon(True).pixmap(64, 64).toImage()
         stopped = llama_tray.make_icon(False).pixmap(64, 64).toImage()
         self.assertNotEqual(running, stopped)
+
+    @staticmethod
+    def _pixel_colors(image):
+        colors = set()
+        for x in range(image.width()):
+            for y in range(image.height()):
+                c = image.pixelColor(x, y)
+                colors.add((c.red(), c.green(), c.blue()))
+        return colors
+
+    def test_running_icon_uses_dark_green_text(self):
+        image = llama_tray.make_icon(True).pixmap(64, 64).toImage()
+        colors = self._pixel_colors(image)
+        expected = QColor(llama_tray.COLOR_RUNNING_TEXT)
+        rgb = (expected.red(), expected.green(), expected.blue())
+        self.assertIn(rgb, colors)
+        # White text must not be used on the green circle.
+        self.assertNotIn((255, 255, 255), colors)
+
+    def test_stopped_icon_uses_dark_red_text(self):
+        image = llama_tray.make_icon(False).pixmap(64, 64).toImage()
+        colors = self._pixel_colors(image)
+        expected = QColor(llama_tray.COLOR_STOPPED_TEXT)
+        rgb = (expected.red(), expected.green(), expected.blue())
+        self.assertIn(rgb, colors)
+        # White text must not be used on the red circle.
+        self.assertNotIn((255, 255, 255), colors)
 
 
 # ------------------------------------------------------------------ server_running

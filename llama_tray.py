@@ -36,6 +36,8 @@ HEALTH_TIMEOUT_S = 1.5           # HTTP request timeout
 
 COLOR_RUNNING = "#2ecc40"        # green
 COLOR_STOPPED = "#e74c3c"        # red
+COLOR_RUNNING_TEXT = "#0a4515"   # dark green text, readable on COLOR_RUNNING (contrast 5.2:1)
+COLOR_STOPPED_TEXT = "#2b0805"   # dark red text, readable on COLOR_STOPPED (contrast 4.8:1)
 
 
 # ------------------------------------------------------------------ Icon creation
@@ -53,7 +55,10 @@ def make_icon(running: bool) -> QIcon:
     painter.setBrush(color)
     painter.drawEllipse(2, 2, size - 4, size - 4)
 
-    painter.setPen(QPen(Qt.GlobalColor.white))
+    # White text has poor contrast on both circles; use a dark shade
+    # of the circle color for the text instead.
+    text_color = COLOR_RUNNING_TEXT if running else COLOR_STOPPED_TEXT
+    painter.setPen(QPen(text_color))
     font = QFont("Sans", 22, QFont.Weight.Bold)
     painter.setFont(font)
     painter.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, "AI")

@@ -55,7 +55,9 @@ python3 -m unittest -v
   `/metrics` (`llama_kv_self_usage_ratio`, every poll),
   `systemctl --user show -p ActiveEnterTimestampMonotonic` (uptime, cached
   as a monotonic timestamp — locale-independent).
-- Icon states: green = running, red = stopped (`make_icon`).
+- Icon states: green = running, red = stopped (`make_icon`); text uses a
+  dark shade of the circle color (`COLOR_RUNNING_TEXT`/`COLOR_STOPPED_TEXT`)
+  for readable contrast.
 - CI: `.github/workflows/test.yml` runs `ruff check .` and
   `python3 -m unittest -v` on push/PR (GitHub Actions, Python 3.12).
 - Menu info rows (model/context/uptime) are disabled `QAction`s, visible
