@@ -441,6 +441,7 @@ class LlamaTray:
         self.action_chat = QAction("Open chat", self.menu)
         self.action_chat.triggered.connect(self.open_chat)
         self.menu.addAction(self.action_toggle)
+        self.menu.addAction(self.action_chat)
         self.action_logs = QAction("Open logs", self.menu)
         self.action_logs.triggered.connect(self.open_logs)
         self.menu.addAction(self.action_logs)

@@ -1,7 +1,7 @@
 # llama-tray
 
 A system tray icon for [llama-server](https://github.com/ggml-org/llama.cpp)
-(KDE/Wayland, PySide6).
+(Linux and Windows, PySide6).
 
 - 🟢 Green "AI" icon — server running
 - 🔴 Red "AI" icon — server stopped
@@ -13,6 +13,7 @@ A system tray icon for [llama-server](https://github.com/ggml-org/llama.cpp)
   - Start/stop the server (via `systemctl --user`)
   - Open the chat in the browser
   - Open the service logs (`journalctl -f` in a terminal)
+  - Quit (on Windows this also stops the server, since the app owns it)
 - Left click also opens the chat
 
 ## Requirements
@@ -46,7 +47,9 @@ cp llama-tray.desktop ~/.local/share/applications/
 | `LLAMA_SERVER_URL` | `http://127.0.0.1:8080/` | Base URL of the llama-server |
 | `LLAMA_SERVICE`    | `llama-server.service`   | systemd user service name    |
 
-The server status is polled every 3 seconds:
+The server status is polled every 3 seconds in a background worker thread,
+so the tray menu stays responsive even while the server is slow to answer
+or unreachable:
 
 - `GET <SERVER_URL>/health` — running state and busy/idle
   (503 with `"no slot available"` means busy)
@@ -76,7 +79,10 @@ also stops the server there, since the app owns the process.
 
 A standalone `.exe` is built by `.github/workflows/build-windows.yml`
 (PyInstaller, on demand via `workflow_dispatch` or on changes to
-`llama_tray.py`); download it from the workflow run's artifacts.
+`llama_tray.py`). Download it from the workflow run's artifacts or from
+the [GitHub Releases](https://github.com/la773/llama-tray/releases)
+page. Running from source on Windows requires Python 3.10+ and PySide6,
+same as on Linux.
 
 ## Tests
 
@@ -105,3 +111,4 @@ tests on every push and pull request.
 | `.github/workflows/build-windows.yml` | CI: PyInstaller .exe build             |
 | `AGENTS.md`                           | Conventions for coding agents          |
 | `.editorconfig`                       | Editor formatting conventions          |
+| `.gitignore`                          | Ignores build artifacts (`dist*/` etc.) |

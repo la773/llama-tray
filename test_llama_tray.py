@@ -584,6 +584,19 @@ class TestLlamaTray(unittest.TestCase):
         self.assertEqual(tray.action_context.text(), "Context: 32768 tok")
         self.assertEqual(tray.action_uptime.text(), "Uptime: 2 min")
 
+    def test_menu_contains_expected_actions(self):
+        tray = self._make_tray(running=False)
+        texts = [a.text() for a in tray.menu.actions() if a.text()]
+        self.assertEqual(
+            texts,
+            [
+                "Start server",
+                "Open chat",
+                "Open logs",
+                "Quit",
+            ],
+        )
+
     def test_open_logs_method_delegates(self):
         tray = self._make_tray(running=False)
         with patch.object(llama_tray, "open_logs") as open_logs:
