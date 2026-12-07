@@ -245,9 +245,33 @@ class TestOpenLogs(unittest.TestCase):
             patch.object(llama_tray.shutil, "which", return_value="/usr/bin/konsole"),
             patch.object(llama_tray.subprocess, "Popen") as popen,
         ):
-            llama_tray.open_logs()
+            result = llama_tray.open_logs()
+        self.assertIsNone(result)
         popen.assert_called_once_with(
             ["konsole", "-e", "tail", "-n", "50", "-f", "llama-server.log"]
+        )
+
+    def test_falls_back_to_gnome_terminal(self):
+        with (
+            patch.object(llama_tray, "IS_WINDOWS", False),
+            patch.object(llama_tray, "LOG_FILE", "llama-server.log"),
+            patch.object(llama_tray.os.path, "exists", return_value=True),
+            patch.object(
+                llama_tray.shutil,
+                "which",
+                side_effect=lambda name: (
+                    "/usr/bin/gnome-terminal" if name == "gnome-terminal" else None
+                ),
+            ),
+            patch.object(llama_tray.subprocess, "Popen") as popen,
+        ):
+            result = llama_tray.open_logs()
+        self.assertIsNone(result)
+        popen.assert_called_once_with(
+            [
+                "gnome-terminal", "--",
+                "tail", "-n", "50", "-f", "llama-server.log",
+            ]
         )
 
     def test_falls_back_to_x_terminal_emulator(self):
@@ -258,11 +282,14 @@ class TestOpenLogs(unittest.TestCase):
             patch.object(
                 llama_tray.shutil,
                 "which",
-                side_effect=lambda name: None if name == "konsole" else "/usr/bin/xte",
+                side_effect=lambda name: (
+                    "/usr/bin/xte" if name == "x-terminal-emulator" else None
+                ),
             ),
             patch.object(llama_tray.subprocess, "Popen") as popen,
         ):
-            llama_tray.open_logs()
+            result = llama_tray.open_logs()
+        self.assertIsNone(result)
         popen.assert_called_once_with(
             [
                 "x-terminal-emulator", "-e",
@@ -270,7 +297,7 @@ class TestOpenLogs(unittest.TestCase):
             ]
         )
 
-    def test_no_terminal_does_nothing(self):
+    def test_no_terminal_returns_error(self):
         with (
             patch.object(llama_tray, "IS_WINDOWS", False),
             patch.object(llama_tray, "LOG_FILE", "llama-server.log"),
@@ -278,17 +305,21 @@ class TestOpenLogs(unittest.TestCase):
             patch.object(llama_tray.shutil, "which", return_value=None),
             patch.object(llama_tray.subprocess, "Popen") as popen,
         ):
-            llama_tray.open_logs()
+            result = llama_tray.open_logs()
+        assert result is not None
+        self.assertIn("No terminal emulator found", result)
         popen.assert_not_called()
 
-    def test_missing_log_file_does_nothing(self):
+    def test_missing_log_file_returns_error(self):
         with (
             patch.object(llama_tray, "IS_WINDOWS", False),
             patch.object(llama_tray, "LOG_FILE", "missing.log"),
             patch.object(llama_tray.os.path, "exists", return_value=False),
             patch.object(llama_tray.subprocess, "Popen") as popen,
         ):
-            llama_tray.open_logs()
+            result = llama_tray.open_logs()
+        assert result is not None
+        self.assertIn("missing.log", result)
         popen.assert_not_called()
 
 
@@ -299,7 +330,8 @@ class TestOpenLogsWindows(unittest.TestCase):
             patch.object(llama_tray.os.path, "exists", return_value=True),
             patch.object(llama_tray.subprocess, "Popen") as popen,
         ):
-            llama_tray.open_logs()
+            result = llama_tray.open_logs()
+        self.assertIsNone(result)
         popen.assert_called_once_with(
             [
                 "wt", "powershell", "-NoExit", "-Command",
@@ -317,7 +349,8 @@ class TestOpenLogsWindows(unittest.TestCase):
                 side_effect=[FileNotFoundError, MagicMock()],
             ) as popen,
         ):
-            llama_tray.open_logs()
+            result = llama_tray.open_logs()
+        self.assertIsNone(result)
         self.assertEqual(popen.call_count, 2)
         self.assertEqual(popen.call_args_list[1][0][0][0], "powershell")
 
@@ -327,7 +360,9 @@ class TestOpenLogsWindows(unittest.TestCase):
             patch.object(llama_tray.os.path, "exists", return_value=False),
             patch.object(llama_tray.subprocess, "Popen") as popen,
         ):
-            llama_tray.open_logs()
+            result = llama_tray.open_logs()
+        assert result is not None
+        self.assertIn("not found", result)
         popen.assert_not_called()
 
 
@@ -680,9 +715,25 @@ class TestLlamaTray(unittest.TestCase):
 
     def test_open_logs_method_delegates(self):
         tray = self._make_tray(running=False)
-        with patch.object(llama_tray, "open_logs") as open_logs:
+        with (
+            patch.object(llama_tray, "open_logs", return_value=None) as open_logs,
+            patch.object(llama_tray.QMessageBox, "warning") as warning,
+        ):
             tray.open_logs()
         open_logs.assert_called_once()
+        warning.assert_not_called()
+
+    def test_open_logs_shows_error_on_failure(self):
+        tray = self._make_tray(running=False)
+        with (
+            patch.object(
+                llama_tray, "open_logs", return_value="No terminal emulator found"
+            ),
+            patch.object(llama_tray.QMessageBox, "warning") as warning,
+        ):
+            tray.open_logs()
+        warning.assert_called_once()
+        self.assertIn("No terminal emulator found", warning.call_args[0][2])
 
     def test_toggle_starts_when_stopped(self):
         tray = self._make_tray(running=False)

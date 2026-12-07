@@ -93,9 +93,13 @@ python3 -m unittest -v
   font is bumped 2pt above the system default so it stays readable (Windows
   tray menus render smaller than KDE's).
 - "Open logs" live-tails `LOG_FILE` in a terminal: `tail -n 50 -f` in
-  konsole (falling back to `x-terminal-emulator`) on Linux, `Get-Content
-  -Wait` in `wt`/PowerShell on Windows (`open_logs()` dispatches on
-  `IS_WINDOWS`).
+  the first available terminal emulator on Linux (konsole,
+  gnome-terminal, xfce4-terminal, kitty, alacritty, xterm,
+  `x-terminal-emulator` — each with its own command syntax),
+  `Get-Content -Wait` in `wt`/PowerShell on Windows (`open_logs()`
+  dispatches on `IS_WINDOWS`). `open_logs()` returns `None` on success
+  or an error message; `LlamaTray.open_logs` shows it in a `QMessageBox`
+  so failures (missing log file, no terminal) are never silent.
 - Platform layer: `IS_WINDOWS` selects the log viewer, the icon font
   (`FONT_FAMILY`), and the stop mechanism (`taskkill /T` vs. `terminate()`).
   "Quit" always stops the server, since the app owns the process on both

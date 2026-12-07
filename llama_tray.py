@@ -53,7 +53,12 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
 )
-from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+from PySide6.QtWidgets import (
+    QApplication,
+    QMenu,
+    QMessageBox,
+    QSystemTrayIcon,
+)
 
 IS_WINDOWS = sys.platform == "win32"
 
@@ -408,8 +413,11 @@ class ProcessServer:
 
 
 # ------------------------------------------------------------------ Open logs
-def _tail_in_windows() -> None:
-    """Live-tail the log in Windows Terminal, falling back to PowerShell."""
+def _tail_in_windows() -> str | None:
+    """Live-tail the log in Windows Terminal, falling back to PowerShell.
+
+    Returns ``None`` on success or an error message on failure.
+    """
     cmd = f"Get-Content -Path '{LOG_FILE}' -Wait -Tail 50"
     for argv in (
         ["wt", "powershell", "-NoExit", "-Command", cmd],
@@ -417,32 +425,56 @@ def _tail_in_windows() -> None:
     ):
         try:
             subprocess.Popen(argv)
-            return
+            return None
         except FileNotFoundError:
             continue
-    print("No terminal found (need Windows Terminal or PowerShell)", file=sys.stderr)
+    return "No terminal found (need Windows Terminal or PowerShell)"
 
 
-def _tail_in_linux() -> None:
-    """Live-tail the log in konsole, falling back to x-terminal-emulator."""
+def _tail_in_linux() -> str | None:
+    """Live-tail the log in the first available terminal emulator.
+
+    Each emulator has its own syntax for running a command, so the
+    candidates are built per terminal. Returns ``None`` on success or an
+    error message on failure.
+    """
     tail = ["tail", "-n", "50", "-f", LOG_FILE]
-    if shutil.which("konsole"):
-        subprocess.Popen(["konsole", "-e", *tail])
-    elif shutil.which("x-terminal-emulator"):
-        subprocess.Popen(["x-terminal-emulator", "-e", " ".join(tail)])
-    else:
-        print("No terminal emulator found", file=sys.stderr)
+    joined = " ".join(tail)
+    candidates = (
+        ["konsole", "-e", *tail],
+        ["gnome-terminal", "--", *tail],
+        ["xfce4-terminal", "-e", joined],
+        ["kitty", *tail],
+        ["alacritty", "-e", *tail],
+        ["xterm", "-e", *tail],
+        # Debian/Ubuntu wrapper; only works for xterm-like emulators.
+        ["x-terminal-emulator", "-e", joined],
+    )
+    for argv in candidates:
+        if not shutil.which(argv[0]):
+            continue
+        try:
+            subprocess.Popen(argv)
+            return None
+        except OSError:
+            continue
+    return (
+        "No terminal emulator found (tried konsole, gnome-terminal, "
+        "xfce4-terminal, kitty, alacritty, xterm)"
+    )
 
 
-def open_logs() -> None:
-    """Live-tail the server log file in a terminal window."""
+def open_logs() -> str | None:
+    """Live-tail the server log file in a terminal window.
+
+    Returns ``None`` on success or an error message describing why the
+    tail could not be opened.
+    """
     if not os.path.exists(LOG_FILE):
-        print(f"Log file not found: {LOG_FILE}", file=sys.stderr)
-        return
+        return f"Log file not found: {LOG_FILE}"
     if IS_WINDOWS:
-        _tail_in_windows()
-    else:
-        _tail_in_linux()
+        return _tail_in_windows()
+    return _tail_in_linux()
 
 
 # ------------------------------------------------------------------ Tray app
@@ -635,7 +667,9 @@ class LlamaTray:
         webbrowser.open(SERVER_URL)
 
     def open_logs(self) -> None:
-        open_logs()
+        error = open_logs()
+        if error:
+            QMessageBox.warning(self.menu, "llama-tray", error)
 
     def on_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         # Left click also opens the chat

@@ -24,8 +24,9 @@ name. You just tell the app which command starts your server.
 
 - Python 3.10+ and PySide6 (or download the release binary — see below)
 - `llama-server` on your PATH, or its full path in the config
-- Linux: a terminal emulator (`konsole` or `x-terminal-emulator`) for
-  "Open logs"
+- Linux: a terminal emulator for "Open logs" — konsole,
+  gnome-terminal, xfce4-terminal, kitty, alacritty, xterm, or
+  `x-terminal-emulator` (the first one found is used)
 - Windows: Windows Terminal (`wt`) or PowerShell for "Open logs"
 
 ## Install
@@ -161,8 +162,12 @@ to answer or unreachable:
 
 "Start" launches `command` as a child process of the app, appending its
 output to the log file; "Open logs" live-tails that file (`tail -f` in
-konsole/x-terminal-emulator on Linux, `Get-Content -Wait` in Windows
-Terminal/PowerShell on Windows). "Stop" and "Quit" terminate the tracked
+the first available terminal emulator on Linux — konsole,
+gnome-terminal, xfce4-terminal, kitty, alacritty, xterm, or
+`x-terminal-emulator`; `Get-Content -Wait` in Windows
+Terminal/PowerShell on Windows). If the log file is missing or no
+terminal is found, the app shows an error dialog instead of failing
+silently. "Stop" and "Quit" terminate the tracked
 process (with its whole process tree on Windows). Uptime is measured
 from the moment the app started the server.
 
