@@ -410,34 +410,41 @@ class ProcessServer:
 
 
 # ------------------------------------------------------------------ Open logs
+def _tail_in_windows() -> None:
+    """Live-tail the log in Windows Terminal, falling back to PowerShell."""
+    cmd = f"Get-Content -Path '{LOG_FILE}' -Wait -Tail 50"
+    for argv in (
+        ["wt", "powershell", "-NoExit", "-Command", cmd],
+        ["powershell", "-NoExit", "-Command", cmd],
+    ):
+        try:
+            subprocess.Popen(argv)
+            return
+        except FileNotFoundError:
+            continue
+    print("No terminal found (need Windows Terminal or PowerShell)", file=sys.stderr)
+
+
+def _tail_in_linux() -> None:
+    """Live-tail the log in konsole, falling back to x-terminal-emulator."""
+    tail = ["tail", "-n", "50", "-f", LOG_FILE]
+    if shutil.which("konsole"):
+        subprocess.Popen(["konsole", "-e", *tail])
+    elif shutil.which("x-terminal-emulator"):
+        subprocess.Popen(["x-terminal-emulator", "-e", " ".join(tail)])
+    else:
+        print("No terminal emulator found", file=sys.stderr)
+
+
 def open_logs() -> None:
     """Live-tail the server log file in a terminal window."""
     if not os.path.exists(LOG_FILE):
         print(f"Log file not found: {LOG_FILE}", file=sys.stderr)
         return
     if IS_WINDOWS:
-        # Live-tail in Windows Terminal, falling back to PowerShell.
-        cmd = f"Get-Content -Path '{LOG_FILE}' -Wait -Tail 50"
-        for term in ("wt", "powershell"):
-            try:
-                if term == "wt":
-                    subprocess.Popen(
-                        ["wt", "powershell", "-NoExit", "-Command", cmd]
-                    )
-                else:
-                    subprocess.Popen(["powershell", "-NoExit", "-Command", cmd])
-                return
-            except FileNotFoundError:
-                continue
-        print("No terminal found (need Windows Terminal or PowerShell)", file=sys.stderr)
+        _tail_in_windows()
     else:
-        tail = ["tail", "-n", "50", "-f", LOG_FILE]
-        if shutil.which("konsole"):
-            subprocess.Popen(["konsole", "-e", *tail])
-        elif shutil.which("x-terminal-emulator"):
-            subprocess.Popen(["x-terminal-emulator", "-e", " ".join(tail)])
-        else:
-            print("No terminal emulator found", file=sys.stderr)
+        _tail_in_linux()
 
 
 # ------------------------------------------------------------------ Tray app

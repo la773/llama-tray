@@ -39,13 +39,13 @@ follow the steps below.
 
 ### Windows
 
-1. Download `llama-tray-windows.exe` from the latest release.
+1. Download `llama-tray.exe` from the latest release.
 2. Move it to a permanent folder (e.g. `C:\llama-tray\`). It is a single
    portable file — there is no installer and nothing else to install.
 3. Create `llama-tray.ini` in the same folder (see
    [Configuration](#configuration)) and set `command` to the command
    that starts your server.
-4. Double-click `llama-tray-windows.exe`.
+4. Double-click `llama-tray.exe`.
 5. If Windows shows "Windows protected your PC" (SmartScreen), click
    "More info", then "Run anyway". The app is not code-signed, so this
    warning is expected.
@@ -57,9 +57,9 @@ follow the steps below.
 From a release — a single standalone binary:
 
 ```bash
-chmod +x llama-tray-linux
+chmod +x llama-tray
 mkdir -p ~/.local/bin
-mv llama-tray-linux ~/.local/bin/llama-tray
+mv llama-tray ~/.local/bin/llama-tray
 llama-tray
 ```
 
@@ -178,7 +178,7 @@ All external effects (HTTP, `subprocess`, timers) are mocked.
 - `.github/workflows/build-windows.yml` builds a Windows `.exe` on demand
   (`workflow_dispatch`).
 - `.github/workflows/release.yml` builds both platforms on version tags
-  (`v*`) and attaches `llama-tray-windows.exe` and `llama-tray-linux`
+  (`v*`) and attaches `llama-tray.exe` and `llama-tray`
   to the GitHub Release.
 
 To cut a release: bump `version` in `pyproject.toml`, then tag and push:

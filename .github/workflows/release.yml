@@ -26,7 +26,7 @@ jobs:
         # No --collect-all PySide6: the app only uses QtCore/QtGui/QtWidgets
         # and PyInstaller's built-in PySide6 hook collects what is imported.
         run: >
-          pyinstaller --onefile --noconsole --name llama-tray-windows --clean
+          pyinstaller --onefile --noconsole --name llama-tray --clean
           --exclude-module PySide6.QtWebEngineCore
           --exclude-module PySide6.QtQml
           --exclude-module PySide6.QtNetwork
@@ -39,8 +39,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           gh release create "$TAG" --title "$TAG" --generate-notes || true
-          gh release upload "$TAG" \
-            "dist/llama-tray-windows.exe#llama-tray-windows.exe" --clobber
+          gh release upload "$TAG" "dist/llama-tray.exe" --clobber
 
   build-linux:
     runs-on: ubuntu-latest
@@ -74,5 +73,4 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           gh release create "$TAG" --title "$TAG" --generate-notes || true
-          gh release upload "$TAG" \
-            "dist/llama-tray#llama-tray-linux" --clobber
+          gh release upload "$TAG" "dist/llama-tray" --clobber
