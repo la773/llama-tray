@@ -4,6 +4,7 @@
 import http.client
 import json
 import os
+import tempfile
 import time
 import unittest
 from unittest.mock import MagicMock, patch
@@ -227,36 +228,7 @@ class TestFetchers(unittest.TestCase):
 
 
 # ------------------------------------------------------------------ uptime
-class TestUptime(unittest.TestCase):
-    def test_service_uptime_s_computes_elapsed(self):
-        mono = 1000.0
-        with (
-            patch.object(llama_tray.subprocess, "run") as run,
-            patch.object(llama_tray.time, "monotonic", return_value=mono),
-        ):
-            run.return_value = MagicMock(returncode=0, stdout="995000000\n")
-            uptime = llama_tray.service_uptime_s()
-        self.assertIsNotNone(uptime)
-        self.assertAlmostEqual(uptime, 5.0)  # type: ignore[arg-type]
-        run.assert_called_once_with(
-            [
-                "systemctl", "--user", "show",
-                "-p", "ActiveEnterTimestampMonotonic", "--value",
-                llama_tray.SERVICE,
-            ],
-            check=False, capture_output=True, text=True, timeout=10,
-        )
-
-    def test_service_uptime_none_on_nonzero_exit(self):
-        with patch.object(llama_tray.subprocess, "run") as run:
-            run.return_value = MagicMock(returncode=1, stdout="")
-            self.assertIsNone(llama_tray.service_uptime_s())
-
-    def test_service_uptime_none_on_garbage_output(self):
-        with patch.object(llama_tray.subprocess, "run") as run:
-            run.return_value = MagicMock(returncode=0, stdout="n/a\n")
-            self.assertIsNone(llama_tray.service_uptime_s())
-
+class TestFormatUptime(unittest.TestCase):
     def test_format_uptime(self):
         self.assertEqual(llama_tray.format_uptime(90), "1 min")
         self.assertEqual(llama_tray.format_uptime(2 * 3600 + 15 * 60), "2 h 15 min")
@@ -267,16 +239,22 @@ class TestUptime(unittest.TestCase):
 class TestOpenLogs(unittest.TestCase):
     def test_uses_konsole_when_available(self):
         with (
+            patch.object(llama_tray, "IS_WINDOWS", False),
+            patch.object(llama_tray, "LOG_FILE", "llama-server.log"),
+            patch.object(llama_tray.os.path, "exists", return_value=True),
             patch.object(llama_tray.shutil, "which", return_value="/usr/bin/konsole"),
             patch.object(llama_tray.subprocess, "Popen") as popen,
         ):
             llama_tray.open_logs()
         popen.assert_called_once_with(
-            ["konsole", "-e", "journalctl", "--user", "-u", llama_tray.SERVICE, "-f"]
+            ["konsole", "-e", "tail", "-n", "50", "-f", "llama-server.log"]
         )
 
     def test_falls_back_to_x_terminal_emulator(self):
         with (
+            patch.object(llama_tray, "IS_WINDOWS", False),
+            patch.object(llama_tray, "LOG_FILE", "llama-server.log"),
+            patch.object(llama_tray.os.path, "exists", return_value=True),
             patch.object(
                 llama_tray.shutil,
                 "which",
@@ -288,13 +266,26 @@ class TestOpenLogs(unittest.TestCase):
         popen.assert_called_once_with(
             [
                 "x-terminal-emulator", "-e",
-                f"journalctl --user -u {llama_tray.SERVICE} -f",
+                "tail -n 50 -f llama-server.log",
             ]
         )
 
     def test_no_terminal_does_nothing(self):
         with (
+            patch.object(llama_tray, "IS_WINDOWS", False),
+            patch.object(llama_tray, "LOG_FILE", "llama-server.log"),
+            patch.object(llama_tray.os.path, "exists", return_value=True),
             patch.object(llama_tray.shutil, "which", return_value=None),
+            patch.object(llama_tray.subprocess, "Popen") as popen,
+        ):
+            llama_tray.open_logs()
+        popen.assert_not_called()
+
+    def test_missing_log_file_does_nothing(self):
+        with (
+            patch.object(llama_tray, "IS_WINDOWS", False),
+            patch.object(llama_tray, "LOG_FILE", "missing.log"),
+            patch.object(llama_tray.os.path, "exists", return_value=False),
             patch.object(llama_tray.subprocess, "Popen") as popen,
         ):
             llama_tray.open_logs()
@@ -340,70 +331,133 @@ class TestOpenLogsWindows(unittest.TestCase):
         popen.assert_not_called()
 
 
-# ------------------------------------------------------------------ _systemctl / start / stop
-class TestSystemctl(unittest.TestCase):
-    def test_systemctl_builds_correct_command(self):
-        with patch.object(llama_tray.subprocess, "run") as run:
-            run.return_value = MagicMock(returncode=0)
-            result = llama_tray._systemctl("start")
-        self.assertTrue(result)
-        run.assert_called_once_with(
-            ["systemctl", "--user", "start", llama_tray.SERVICE],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=30,
+# ------------------------------------------------------------------ config
+class TestConfig(unittest.TestCase):
+    def test_load_config_reads_server_section(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "llama-tray.ini")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(
+                    "[server]\n"
+                    "command = llama-server -m model.gguf\n"
+                    "url = http://127.0.0.1:9090/\n"
+                )
+            with patch.object(
+                llama_tray, "_config_candidates", return_value=[path]
+            ):
+                config = llama_tray._load_config()
+        self.assertEqual(config["command"], "llama-server -m model.gguf")
+        self.assertEqual(config["url"], "http://127.0.0.1:9090/")
+
+    def test_load_config_missing_file_is_empty(self):
+        with patch.object(
+            llama_tray,
+            "_config_candidates",
+            return_value=["/nonexistent/llama-tray.ini"],
+        ):
+            self.assertEqual(llama_tray._load_config(), {})
+
+    def test_first_existing_candidate_wins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first = os.path.join(tmp, "a.ini")
+            second = os.path.join(tmp, "b.ini")
+            with open(first, "w", encoding="utf-8") as f:
+                f.write("[server]\ncommand = first\n")
+            with open(second, "w", encoding="utf-8") as f:
+                f.write("[server]\ncommand = second\n")
+            with patch.object(
+                llama_tray, "_config_candidates", return_value=[first, second]
+            ):
+                config = llama_tray._load_config()
+        self.assertEqual(config["command"], "first")
+
+    def test_config_candidates_prefer_env_override(self):
+        with patch.dict(os.environ, {"LLAMA_TRAY_CONFIG": "custom.ini"}):
+            candidates = llama_tray._config_candidates()
+        self.assertEqual(candidates[0], "custom.ini")
+        self.assertTrue(
+            any(
+                c.endswith(os.path.join("llama-tray", "llama-tray.ini"))
+                for c in candidates
+            )
         )
 
-    def test_systemctl_returns_false_on_nonzero_exit(self):
-        with patch.object(llama_tray.subprocess, "run") as run:
-            run.return_value = MagicMock(returncode=1)
-            self.assertFalse(llama_tray._systemctl("stop"))
+    def test_split_command_posix(self):
+        with patch.object(llama_tray, "IS_WINDOWS", False):
+            self.assertEqual(
+                llama_tray.split_command('llama-server -m "/my model.gguf"'),
+                ["llama-server", "-m", "/my model.gguf"],
+            )
 
-    def test_systemctl_returns_false_on_os_error(self):
-        with patch.object(
-            llama_tray.subprocess, "run", side_effect=OSError("no systemctl")
-        ):
-            self.assertFalse(llama_tray._systemctl("start"))
+    def test_split_command_windows_keeps_backslashes(self):
+        with patch.object(llama_tray, "IS_WINDOWS", True):
+            self.assertEqual(
+                llama_tray.split_command(
+                    r"C:\llama\llama-server.exe -m C:\llama\model.gguf"
+                ),
+                [r"C:\llama\llama-server.exe", "-m", r"C:\llama\model.gguf"],
+            )
 
-    def test_systemd_server_start_calls_systemctl_start(self):
-        with patch.object(llama_tray, "_systemctl") as sc:
-            llama_tray.SystemdServer().start()
-        sc.assert_called_once_with("start")
-
-    def test_systemd_server_stop_calls_systemctl_stop(self):
-        with patch.object(llama_tray, "_systemctl") as sc:
-            llama_tray.SystemdServer().stop()
-        sc.assert_called_once_with("stop")
-
-    def test_systemd_server_does_not_own_process(self):
-        self.assertFalse(llama_tray.SystemdServer.owns_process)
+    def test_split_command_windows_strips_quotes(self):
+        with patch.object(llama_tray, "IS_WINDOWS", True):
+            self.assertEqual(
+                llama_tray.split_command(
+                    r'"C:\Program Files\llama-server.exe" -m m.gguf'
+                ),
+                [r"C:\Program Files\llama-server.exe", "-m", "m.gguf"],
+            )
 
 
-# ------------------------------------------------------------------ VbsServer (Windows)
-class TestVbsServer(unittest.TestCase):
-    def test_start_launches_wscript_with_vbs(self):
+# ------------------------------------------------------------------ ProcessServer
+class TestProcessServer(unittest.TestCase):
+    def test_start_launches_configured_command(self):
         with (
             patch.object(llama_tray, "server_running", return_value=False),
-            patch.object(llama_tray.os.path, "exists", return_value=True),
+            patch.object(llama_tray, "SERVER_COMMAND", "llama-server -m m.gguf"),
+            patch.object(llama_tray, "LOG_FILE", "llama-server.log"),
+            patch.object(llama_tray.os, "makedirs"),
+            patch("builtins.open", MagicMock()),
             patch.object(llama_tray.subprocess, "Popen") as popen,
             patch.object(llama_tray.time, "monotonic", return_value=42.0),
         ):
-            server = llama_tray.VbsServer()
+            server = llama_tray.ProcessServer()
             server.start()
-        popen.assert_called_once_with(
-            ["wscript.exe", "//B", llama_tray.VBS_FILE],
-            cwd=llama_tray.WORKDIR,
+        popen.assert_called_once()
+        self.assertEqual(popen.call_args[0][0], ["llama-server", "-m", "m.gguf"])
+        self.assertEqual(
+            popen.call_args[1]["stderr"], llama_tray.subprocess.STDOUT
         )
         self.assertEqual(server.started_mono, 42.0)
 
-    def test_start_does_nothing_when_vbs_missing(self):
+    def test_start_expands_tilde_mid_command(self):
+        # '~' must be expanded even when it is not at the start of the
+        # command string (e.g. after '--model '), which whole-string
+        # os.path.expanduser() would miss.
         with (
             patch.object(llama_tray, "server_running", return_value=False),
-            patch.object(llama_tray.os.path, "exists", return_value=False),
+            patch.object(
+                llama_tray, "SERVER_COMMAND", "llama-server --model ~/models/m.gguf"
+            ),
+            patch.object(llama_tray, "LOG_FILE", "llama-server.log"),
+            patch.object(llama_tray.os, "makedirs"),
+            patch("builtins.open", MagicMock()),
+            patch.object(llama_tray.subprocess, "Popen") as popen,
+            patch.dict(os.environ, {"HOME": "/home/testuser"}),
+        ):
+            server = llama_tray.ProcessServer()
+            server.start()
+        self.assertEqual(
+            popen.call_args[0][0],
+            ["llama-server", "--model", "/home/testuser/models/m.gguf"],
+        )
+
+    def test_start_does_nothing_without_command(self):
+        with (
+            patch.object(llama_tray, "server_running", return_value=False),
+            patch.object(llama_tray, "SERVER_COMMAND", ""),
             patch.object(llama_tray.subprocess, "Popen") as popen,
         ):
-            server = llama_tray.VbsServer()
+            server = llama_tray.ProcessServer()
             server.start()
         popen.assert_not_called()
         self.assertIsNone(server.started_mono)
@@ -413,48 +467,82 @@ class TestVbsServer(unittest.TestCase):
             patch.object(llama_tray, "server_running", return_value=True),
             patch.object(llama_tray.subprocess, "Popen") as popen,
         ):
-            llama_tray.VbsServer().start()
+            llama_tray.ProcessServer().start()
         popen.assert_not_called()
 
-    def test_stop_kills_server_by_image_name(self):
-        with patch.object(llama_tray.subprocess, "run") as run:
-            server = llama_tray.VbsServer()
+    def test_start_handles_missing_binary(self):
+        with (
+            patch.object(llama_tray, "server_running", return_value=False),
+            patch.object(llama_tray, "SERVER_COMMAND", "no-such-binary"),
+            patch.object(llama_tray, "LOG_FILE", "llama-server.log"),
+            patch.object(llama_tray.os, "makedirs"),
+            patch("builtins.open", MagicMock()),
+            patch.object(
+                llama_tray.subprocess, "Popen", side_effect=OSError("nope")
+            ),
+        ):
+            server = llama_tray.ProcessServer()
+            server.start()
+        self.assertIsNone(server.process)
+        self.assertIsNone(server.started_mono)
+
+    def test_stop_terminates_process_on_linux(self):
+        with patch.object(llama_tray, "IS_WINDOWS", False):
+            server = llama_tray.ProcessServer()
+            proc = MagicMock()
+            proc.poll.return_value = None
+            server.process = proc
+            server.started_mono = 100.0
+            server.stop()
+        proc.terminate.assert_called_once()
+        self.assertIsNone(server.process)
+        self.assertIsNone(server.started_mono)
+
+    def test_stop_kills_process_tree_on_windows(self):
+        with (
+            patch.object(llama_tray, "IS_WINDOWS", True),
+            patch.object(llama_tray.subprocess, "run") as run,
+        ):
+            server = llama_tray.ProcessServer()
+            server.process = MagicMock(pid=1234)
+            server.process.poll.return_value = None
             server.started_mono = 100.0
             server.stop()
         run.assert_called_once_with(
-            ["taskkill", "/IM", llama_tray.SERVER_EXE, "/T", "/F"],
+            ["taskkill", "/PID", "1234", "/T", "/F"],
             check=False,
             capture_output=True,
         )
-        self.assertIsNone(server.started_mono)
+
+    def test_stop_does_nothing_when_not_started(self):
+        with patch.object(llama_tray.subprocess, "run") as run:
+            llama_tray.ProcessServer().stop()
+        run.assert_not_called()
 
     def test_uptime_s_computes_elapsed(self):
         with patch.object(llama_tray.time, "monotonic", return_value=105.0):
-            server = llama_tray.VbsServer()
+            server = llama_tray.ProcessServer()
+            server.process = MagicMock()
+            server.process.poll.return_value = None
             server.started_mono = 100.0
-            self.assertAlmostEqual(server.uptime_s(), 5.0)  # type: ignore[arg-type]
+            uptime = server.uptime_s()
+        assert uptime is not None
+        self.assertAlmostEqual(uptime, 5.0)
 
-    def test_uptime_s_none_when_not_started(self):
-        server = llama_tray.VbsServer()
-        self.assertIsNone(server.uptime_s())
+    def test_uptime_none_when_not_started(self):
+        self.assertIsNone(llama_tray.ProcessServer().uptime_s())
 
-    def test_vbs_server_owns_process(self):
-        self.assertTrue(llama_tray.VbsServer.owns_process)
+    def test_uptime_forgets_exited_process(self):
+        with patch.object(llama_tray.time, "monotonic", return_value=105.0):
+            server = llama_tray.ProcessServer()
+            server.process = MagicMock()
+            server.process.poll.return_value = 0
+            server.started_mono = 100.0
+            self.assertIsNone(server.uptime_s())
+        self.assertIsNone(server.process)
 
-
-# ------------------------------------------------------------------ Controller selection
-class TestMakeServerController(unittest.TestCase):
-    def test_returns_systemd_server_on_linux(self):
-        with patch.object(llama_tray, "IS_WINDOWS", False):
-            self.assertIsInstance(
-                llama_tray.make_server_controller(), llama_tray.SystemdServer
-            )
-
-    def test_returns_vbs_server_on_windows(self):
-        with patch.object(llama_tray, "IS_WINDOWS", True):
-            self.assertIsInstance(
-                llama_tray.make_server_controller(), llama_tray.VbsServer
-            )
+    def test_process_server_owns_process(self):
+        self.assertTrue(llama_tray.ProcessServer.owns_process)
 
 
 # ------------------------------------------------------------------ LlamaTray
@@ -477,7 +565,6 @@ class TestLlamaTray(unittest.TestCase):
             ),
             patch.object(llama_tray, "fetch_model_info", return_value=None),
             patch.object(llama_tray, "fetch_kv_usage", return_value=None),
-            patch.object(llama_tray, "service_uptime_s", return_value=None),
             patch.object(llama_tray, "QApplication", return_value=get_app()),
         ):
             tray = llama_tray.LlamaTray()
@@ -510,7 +597,6 @@ class TestLlamaTray(unittest.TestCase):
             patch.object(llama_tray, "check_server", return_value=(True, False)),
             patch.object(llama_tray, "fetch_model_info", return_value=None),
             patch.object(llama_tray, "fetch_kv_usage", return_value=None),
-            patch.object(llama_tray, "service_uptime_s", return_value=None),
         ):
             tray.refresh_status()
             self._wait_for_poll(tray)
@@ -533,7 +619,6 @@ class TestLlamaTray(unittest.TestCase):
             patch.object(llama_tray, "check_server", return_value=(True, True)),
             patch.object(llama_tray, "fetch_model_info") as fetch,
             patch.object(llama_tray, "fetch_kv_usage", return_value=None),
-            patch.object(llama_tray, "service_uptime_s", return_value=None),
         ):
             tray.refresh_status()
             self._wait_for_poll(tray)
@@ -549,7 +634,6 @@ class TestLlamaTray(unittest.TestCase):
                 "fetch_model_info",
                 return_value={"name": "Qwen3-14B.gguf", "n_ctx": 32768},
             ),
-            patch.object(llama_tray, "service_uptime_s", return_value=None),
             patch.object(llama_tray, "fetch_kv_usage", return_value=0.78),
         ):
             tray.refresh_status()
@@ -574,7 +658,7 @@ class TestLlamaTray(unittest.TestCase):
                 "fetch_model_info",
                 return_value={"name": "Qwen3-14B.gguf", "n_ctx": 32768},
             ),
-            patch.object(llama_tray, "service_uptime_s", return_value=120.0),
+            patch.object(tray.server, "uptime_s", return_value=120.0),
             patch.object(llama_tray, "fetch_kv_usage", return_value=None),
         ):
             tray.refresh_status()
@@ -627,24 +711,14 @@ class TestLlamaTray(unittest.TestCase):
             tray.open_chat()
         browser_open.assert_called_once_with(llama_tray.SERVER_URL)
 
-    def test_quit_stops_server_when_app_owns_process(self):
+    def test_quit_stops_server(self):
         tray = self._make_tray(running=False)
-        tray.server.owns_process = True
         with (
             patch.object(tray.server, "stop") as stop,
             patch.object(tray.app, "quit"),
         ):
             tray.quit()
         stop.assert_called_once()
-
-    def test_quit_does_not_stop_server_on_linux(self):
-        tray = self._make_tray(running=False)
-        with (
-            patch.object(tray.server, "stop") as stop,
-            patch.object(tray.app, "quit"),
-        ):
-            tray.quit()
-        stop.assert_not_called()
 
     def test_on_activated_trigger_opens_chat(self):
         tray = self._make_tray(running=False)

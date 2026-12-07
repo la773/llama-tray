@@ -1,10 +1,6 @@
 name: build-windows-tray
 
 on:
-  push:
-    paths:
-      - "llama_tray.py"
-      - ".github/workflows/build-windows.yml"
   workflow_dispatch:
 
 permissions:
@@ -28,7 +24,7 @@ jobs:
         # Collecting everything would bundle QtWebEngine/QML/translations
         # and bloat the exe to several hundred MB.
         run: >
-          pyinstaller --onefile --noconsole --name llama_tray --clean
+          pyinstaller --onefile --noconsole --name llama-tray-windows --clean
           --exclude-module PySide6.QtWebEngineCore
           --exclude-module PySide6.QtQml
           --exclude-module PySide6.QtNetwork
@@ -38,5 +34,5 @@ jobs:
         # v4.6.2
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: llama_tray-windows
-          path: dist/llama_tray.exe
+          name: llama-tray-windows
+          path: dist/llama-tray-windows.exe

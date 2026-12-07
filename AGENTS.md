@@ -5,11 +5,13 @@ Guidance for coding agents working in this repository.
 ## Project overview
 
 PySide6 system tray app (`llama_tray.py`) that monitors a llama-server
-instance and can start/stop it. Server control is platform-specific:
-`systemctl --user` on Linux, a VBS launcher + process-tree kill on Windows
-(behind the `IS_WINDOWS` flag and the `SystemdServer`/`VbsServer`
-controllers). The Windows build is packaged into a standalone `.exe` by
-`.github/workflows/build-windows.yml` (PyInstaller). Unit tests live in
+instance and can start/stop it. Server control is unified across
+platforms: the app starts the command configured in `llama-tray.ini` (or
+`LLAMA_SERVER_CMD`) as a child process, appends its output to a log file,
+and stops it by terminating the tracked process (`taskkill /T` on Windows,
+`terminate()` elsewhere). Tagged releases are built by `.github/workflows/release.yml` (PyInstaller:
+Windows `.exe` + Linux binary); `.github/workflows/build-windows.yml` offers
+a manual on-demand Windows build (`workflow_dispatch`). Unit tests live in
 `test_llama_tray.py` and cover both platform branches.
 
 ## Documentation
@@ -49,7 +51,11 @@ python3 -m unittest -v
 
 ## Architecture notes
 
-- `SERVER_URL`/`HEALTH_URL`/`SERVICE` are read from the environment at
+- Configuration comes from `llama-tray.ini` (`[server]` section: `command`,
+  `url`, `log`), searched at `$LLAMA_TRAY_CONFIG`, the app directory, and
+  the user config dir (`~/.config/llama-tray`, `%APPDATA%\llama-tray`);
+  env vars `LLAMA_SERVER_CMD`/`LLAMA_SERVER_URL`/`LLAMA_LOG_FILE` override
+  it. `SERVER_URL`/`HEALTH_URL`/`SERVER_COMMAND`/`LOG_FILE` are resolved at
   import time; tests patch module attributes (e.g. `llama_tray.HEALTH_URL`)
   rather than environment variables.
 - Status polling: `QTimer` → `refresh_status()`, which hands the blocking
@@ -63,9 +69,9 @@ python3 -m unittest -v
   thin wrapper around `check_server()` for the synchronous callers.
 - Extra info sources: `/props` (model name, `n_ctx` from
   `default_generation_settings` — not top-level; fetched once per start),
-  `/metrics` (`llama_kv_self_usage_ratio`, every poll),
-  `systemctl --user show -p ActiveEnterTimestampMonotonic` (uptime, cached
-  as a monotonic timestamp — locale-independent).
+  `/metrics` (`llama_kv_self_usage_ratio`, every poll). Uptime is measured
+  from the moment the app started the server (`ProcessServer.started_mono`,
+  a monotonic timestamp — locale-independent).
 - Icon states: green = running, red = stopped (`make_icon`); text uses a
   dark shade of the circle color (`COLOR_RUNNING_TEXT`/`COLOR_STOPPED_TEXT`)
   for readable contrast. The "AI" glyphs use a fixed pixel size
@@ -79,25 +85,31 @@ python3 -m unittest -v
   only while the server runs; tooltip is built in `_tooltip()`. The menu
   font is bumped 2pt above the system default so it stays readable (Windows
   tray menus render smaller than KDE's).
-- "Open logs" opens `journalctl --user -u <SERVICE> -f` in konsole,
-  falling back to `x-terminal-emulator`; on Windows it live-tails
-  `LOG_FILE` in `wt`/PowerShell (`open_logs()` dispatches on `IS_WINDOWS`).
-- Platform layer: `IS_WINDOWS` selects the server controller
-  (`SystemdServer`/`VbsServer` via `make_server_controller()`), the log
-  viewer, and the icon font (`FONT_FAMILY`). "Quit" stops the server only
-  when the app owns the process (`owns_process`, i.e. Windows).
-- `VbsServer` cannot track the launcher process (`wscript.exe` exits right
-  after spawning the server), so it checks liveness via the health endpoint,
-  measures uptime from the moment the app started the server, and stops it
-  with `taskkill /IM <SERVER_EXE>`.
-- Windows config comes from `LLAMA_VBS`/`LLAMA_WORKDIR`/`LLAMA_LOG_FILE`/
-  `LLAMA_SERVER_EXE` (defaults under `C:\llama-cpp`); Linux config from
-  `LLAMA_SERVICE`.
+- "Open logs" live-tails `LOG_FILE` in a terminal: `tail -n 50 -f` in
+  konsole (falling back to `x-terminal-emulator`) on Linux, `Get-Content
+  -Wait` in `wt`/PowerShell on Windows (`open_logs()` dispatches on
+  `IS_WINDOWS`).
+- Platform layer: `IS_WINDOWS` selects the log viewer, the icon font
+  (`FONT_FAMILY`), and the stop mechanism (`taskkill /T` vs. `terminate()`).
+  "Quit" always stops the server, since the app owns the process on both
+  platforms.
+- `ProcessServer` starts the configured command with `subprocess.Popen`
+  (output appended to `LOG_FILE`, `stderr` merged), tracks the PID for
+  stopping, and measures uptime from the app start. A server already
+  running externally keeps showing as running, but the app cannot stop it.
+  `split_command()` parses the command line (shlex on Linux; quote-aware
+  whitespace split on Windows so backslashes in paths survive). The command
+  string goes through `os.path.expandvars` first, then `os.path.expanduser`
+  is applied **per token** — `expanduser` only expands a leading `~`, and
+  the command may contain `~` mid-line (e.g. after `--model `).
 - Packaging: `pyproject.toml` declares the single dependency (`PySide6`),
   `requires-python >= 3.10`, and the `llama-tray` entry point
   (`llama_tray:main`, a thin wrapper around `LlamaTray().run()`); bump its
-  `version` when tagging a release. The PyInstaller workflow builds
-  `llama_tray.py` directly and ignores `pyproject.toml`.
+  `version` when tagging a release. The PyInstaller workflows build
+  `llama_tray.py` directly and ignore `pyproject.toml`.
+- Releases: pushing a `v*` tag triggers `.github/workflows/release.yml`,
+  which builds `llama-tray-windows.exe` and `llama-tray-linux` and attaches
+  both to the GitHub Release via the `gh` CLI.
 
 ## Gotchas
 

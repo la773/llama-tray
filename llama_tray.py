@@ -9,23 +9,24 @@ Tray icon for llama-server (Linux/KDE/Wayland and Windows, PySide6).
     * Model / context usage / uptime info (only while running)
     * Start/stop server (depending on current status)
     * Open chat
-    * Open logs (journalctl -f on Linux, live tail on Windows)
+    * Open logs (live tail of the server log file)
     * Quit
 
-Server control is platform-specific:
-    * Linux:   systemctl --user (mirrors the ai-start/ai-stop fish
-               functions); uptime from the service start timestamp.
-    * Windows: ai-start.vbs hidden launcher; stops the server by
-               killing its process (taskkill /IM); uptime from the
-               moment the app started it. "Quit" also stops the
-               server, since this app owns it.
+Server control is the same on both platforms: the app starts the
+command configured in llama-tray.ini (or LLAMA_SERVER_CMD) as a child
+process, appends its output to a log file ("Open logs" tails it), and
+"Stop"/"Quit" terminates the tracked process. Uptime is measured from
+the moment the app started the server.
 
 Requires: pip install PySide6
 """
 
+import configparser
 import http.client
 import json
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -57,21 +58,87 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 IS_WINDOWS = sys.platform == "win32"
 
 # ------------------------------------------------------------------ Configuration
-SERVER_URL = os.environ.get("LLAMA_SERVER_URL", "http://127.0.0.1:8080/")
+def _app_dir() -> str:
+    """Directory of the running app: the exe's dir when frozen by
+    PyInstaller, the module's dir when run from a checkout."""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(sys.executable)
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def _user_config_dir() -> str:
+    """Per-user config directory (platform-specific)."""
+    home = os.path.expanduser("~")
+    if IS_WINDOWS:
+        base = os.environ.get("APPDATA") or os.path.join(
+            home, "AppData", "Roaming"
+        )
+        return os.path.join(base, "llama-tray")
+    return os.path.join(home, ".config", "llama-tray")
+
+
+def _config_candidates() -> list[str]:
+    """Config file locations, in order; the first existing file wins."""
+    candidates = []
+    env_path = os.environ.get("LLAMA_TRAY_CONFIG")
+    if env_path:
+        candidates.append(os.path.expandvars(env_path))
+    candidates.append(os.path.join(_app_dir(), "llama-tray.ini"))
+    candidates.append(os.path.join(_user_config_dir(), "llama-tray.ini"))
+    return candidates
+
+
+def _load_config() -> dict:
+    """Read the [server] section of the first existing config file.
+
+    A missing config file is not an error; everything has defaults.
+    """
+    parser = configparser.ConfigParser()
+    for path in _config_candidates():
+        if os.path.isfile(path):
+            try:
+                parser.read(path, encoding="utf-8")
+            except (OSError, configparser.Error) as e:
+                print(f"Cannot read config {path}: {e}", file=sys.stderr)
+            break
+    if not parser.has_section("server"):
+        return {}
+    return dict(parser["server"])
+
+
+_config = _load_config()
+
+SERVER_URL = (
+    os.environ.get("LLAMA_SERVER_URL") or _config.get("url")
+    or "http://127.0.0.1:8080/"
+)
 HEALTH_URL = SERVER_URL.rstrip("/") + "/health"
 
-# Linux: systemd user service (mirrors the ai-start/ai-stop fish functions)
-SERVICE = os.environ.get("LLAMA_SERVICE", "llama-server.service")
+# Full command line that starts the server, e.g.
+#   llama-server -m ~/models/model.gguf --port 8080
+SERVER_COMMAND = (
+    os.environ.get("LLAMA_SERVER_CMD") or _config.get("command") or ""
+)
 
-# Windows: hidden launcher (WScript.Shell.Run "...", 0, False) and its
-# working directory; the log file is tailed by "Open logs" (only works if
-# the launcher redirects its output there, e.g.
-# llama-server.exe ... >> log 2>&1).
-VBS_FILE = os.environ.get("LLAMA_VBS", r"C:\llama-cpp\ai-start.vbs")
-WORKDIR = os.environ.get("LLAMA_WORKDIR", r"C:\llama-cpp")
-LOG_FILE = os.environ.get("LLAMA_LOG_FILE", r"C:\llama-cpp\llama-server.log")
-# Image name of the server process; "Stop server" kills it via taskkill /IM.
-SERVER_EXE = os.environ.get("LLAMA_SERVER_EXE", "llama-server.exe")
+
+def _default_log_file() -> str:
+    """Where the server output is logged when nothing is configured."""
+    home = os.path.expanduser("~")
+    if IS_WINDOWS:
+        base = os.environ.get("LOCALAPPDATA") or os.path.join(
+            home, "AppData", "Local"
+        )
+        return os.path.join(base, "llama-tray", "llama-server.log")
+    return os.path.join(
+        home, ".local", "state", "llama-tray", "llama-server.log"
+    )
+
+
+# Server output (stdout + stderr) is appended here; "Open logs" tails it.
+LOG_FILE = os.path.expandvars(
+    os.environ.get("LLAMA_LOG_FILE") or _config.get("log")
+    or _default_log_file()
+)
 
 POLL_INTERVAL_MS = 3000          # poll status every 3 s
 HEALTH_TIMEOUT_S = 1.5           # HTTP request timeout
@@ -235,146 +302,142 @@ def format_uptime(seconds: float) -> str:
     return f"{minutes} min"
 
 
-# ------------------------------------------------------------------ Linux server control
-def service_uptime_s() -> float | None:
-    """Uptime of the user service in seconds, or None if unavailable."""
-    try:
-        result = subprocess.run(
-            [
-                "systemctl", "--user", "show",
-                "-p", "ActiveEnterTimestampMonotonic", "--value", SERVICE,
-            ],
-            check=False, capture_output=True, text=True, timeout=10,
-        )
-        if result.returncode != 0:
-            return None
-        started_mono_us = int(result.stdout.strip())
-        if started_mono_us <= 0:
-            return None
-        return max(0.0, time.monotonic() - started_mono_us / 1_000_000)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None
+# ------------------------------------------------------------------ Server control
+# subprocess.CREATE_NO_WINDOW only exists on Windows builds of Python, so
+# a static analyzer on Linux cannot see it; fall back to the constant value.
+_CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
 
 
-def _systemctl(*args: str) -> bool:
-    """Run systemctl --user (like ai-start/ai-stop in fish)."""
-    try:
-        result = subprocess.run(
-            ["systemctl", "--user", *args, SERVICE],
-            check=False, capture_output=True, text=True, timeout=30,
-        )
-        return result.returncode == 0
-    except (OSError, subprocess.SubprocessError) as e:
-        print(f"systemctl failed: {e}", file=sys.stderr)
-        return False
+def split_command(command: str) -> list[str]:
+    """Split a server command line into an argv list.
 
-
-# ------------------------------------------------------------------ Server controllers
-class SystemdServer:
-    """Controls the server via systemctl --user (Linux).
-
-    The service is managed outside this app, so "Quit" does not stop it.
+    On Linux, shlex handles quotes and escapes. On Windows, backslashes
+    in paths must survive, so shlex's posix mode (which treats the
+    backslash as an escape character) is not used; instead split on
+    whitespace outside quotes and strip the surrounding quotes.
     """
-
-    owns_process = False
-
-    def start(self) -> None:
-        _systemctl("start")
-
-    def stop(self) -> None:
-        _systemctl("stop")
-
-    def uptime_s(self) -> float | None:
-        return service_uptime_s()
+    if IS_WINDOWS:
+        tokens = re.findall(r'"[^"]*"|\'[^\']*\'|\S+', command)
+        return [
+            t[1:-1] if len(t) > 1 and t[0] == t[-1] and t[0] in "\"'" else t
+            for t in tokens
+        ]
+    return shlex.split(command)
 
 
-class VbsServer:
-    """Starts/stops llama-server via ai-start.vbs (Windows).
+class ProcessServer:
+    """Starts/stops llama-server as a child process of this app.
 
-    The VBS launcher spawns the server with WScript.Shell.Run(..., 0,
-    False) and then exits immediately, so the launcher process cannot be
-    used to track the server. "Stop" therefore kills the server process
-    by image name (taskkill /IM), and uptime is measured from the moment
-    this app started it.
+    Same mechanism on Linux and Windows: the command comes from
+    llama-tray.ini (or LLAMA_SERVER_CMD), the server's output is
+    appended to LOG_FILE ("Open logs" tails it), and "Stop" terminates
+    the tracked process (with its whole tree on Windows). Uptime is
+    measured from the moment the app started the server; a server that
+    was already running externally keeps showing as running, but this
+    app cannot stop it.
     """
 
     owns_process = True
 
     def __init__(self) -> None:
+        self.process: subprocess.Popen | None = None
         self.started_mono: float | None = None
 
     def start(self) -> None:
         if server_running():
-            return  # already running
-        vbs = os.path.expandvars(VBS_FILE)
-        if not os.path.exists(vbs):
-            print(f"ai-start.vbs not found: {vbs}", file=sys.stderr)
+            return  # already running (maybe started outside this app)
+        # expandvars handles $VARS; expanduser is applied per token because
+        # it only expands '~' at the start of a string, and the command may
+        # contain '~' mid-line (e.g. after '--model ').
+        argv = [
+            os.path.expanduser(token)
+            for token in split_command(os.path.expandvars(SERVER_COMMAND))
+        ]
+        if not argv:
+            print(
+                "No server command configured: set 'command' in "
+                "llama-tray.ini or LLAMA_SERVER_CMD",
+                file=sys.stderr,
+            )
             return
-        subprocess.Popen(
-            ["wscript.exe", "//B", vbs],
-            cwd=os.path.expandvars(WORKDIR),
-        )
+        kwargs: dict = {}
+        if IS_WINDOWS:
+            # llama-server is a console app; don't flash a console window.
+            kwargs["creationflags"] = _CREATE_NO_WINDOW
+        try:
+            os.makedirs(os.path.dirname(LOG_FILE), exist_ok=True)
+            with open(LOG_FILE, "ab") as log:
+                self.process = subprocess.Popen(
+                    argv, stdout=log, stderr=subprocess.STDOUT, **kwargs
+                )
+        except OSError as e:
+            self.process = None
+            print(
+                f"Failed to start server (log: {LOG_FILE}): {e}",
+                file=sys.stderr,
+            )
+            return
         self.started_mono = time.monotonic()
 
     def stop(self) -> None:
-        # The VBS launcher has already exited, so kill the server process
-        # itself by image name (together with its whole process tree).
-        subprocess.run(
-            ["taskkill", "/IM", SERVER_EXE, "/T", "/F"],
-            check=False,
-            capture_output=True,
-        )
+        proc, self.process = self.process, None
         self.started_mono = None
+        if proc is None or proc.poll() is not None:
+            return
+        if IS_WINDOWS:
+            # Kill the server together with its whole process tree.
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                check=False,
+                capture_output=True,
+            )
+        else:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
 
     def uptime_s(self) -> float | None:
+        if self.process is not None and self.process.poll() is not None:
+            # Server exited on its own; forget it.
+            self.process = None
+            self.started_mono = None
+            return None
         if self.started_mono is None:
             return None
         return max(0.0, time.monotonic() - self.started_mono)
 
 
-def make_server_controller() -> SystemdServer | VbsServer:
-    """Return the platform-appropriate server controller."""
-    return VbsServer() if IS_WINDOWS else SystemdServer()
-
-
 # ------------------------------------------------------------------ Open logs
-def _open_logs_linux() -> None:
-    """Follow the service journal in a terminal window."""
-    journal = ["journalctl", "--user", "-u", SERVICE, "-f"]
-    if shutil.which("konsole"):
-        subprocess.Popen(["konsole", "-e", *journal])
-    elif shutil.which("x-terminal-emulator"):
-        subprocess.Popen(["x-terminal-emulator", "-e", " ".join(journal)])
-    else:
-        print("No terminal emulator found", file=sys.stderr)
-
-
-def _open_logs_windows() -> None:
-    """Live-tail the log file in Windows Terminal / PowerShell."""
-    log_path = os.path.expandvars(LOG_FILE)
-    if not os.path.exists(log_path):
-        print(f"Log file not found: {log_path}", file=sys.stderr)
-        return
-    cmd = f"Get-Content -Path '{log_path}' -Wait -Tail 50"
-    for term in ("wt", "powershell"):
-        try:
-            if term == "wt":
-                subprocess.Popen(
-                    ["wt", "powershell", "-NoExit", "-Command", cmd]
-                )
-            else:
-                subprocess.Popen(["powershell", "-NoExit", "-Command", cmd])
-            return
-        except FileNotFoundError:
-            continue
-
-
 def open_logs() -> None:
-    """Open the server log in a terminal window (platform-specific)."""
+    """Live-tail the server log file in a terminal window."""
+    if not os.path.exists(LOG_FILE):
+        print(f"Log file not found: {LOG_FILE}", file=sys.stderr)
+        return
     if IS_WINDOWS:
-        _open_logs_windows()
+        # Live-tail in Windows Terminal, falling back to PowerShell.
+        cmd = f"Get-Content -Path '{LOG_FILE}' -Wait -Tail 50"
+        for term in ("wt", "powershell"):
+            try:
+                if term == "wt":
+                    subprocess.Popen(
+                        ["wt", "powershell", "-NoExit", "-Command", cmd]
+                    )
+                else:
+                    subprocess.Popen(["powershell", "-NoExit", "-Command", cmd])
+                return
+            except FileNotFoundError:
+                continue
+        print("No terminal found (need Windows Terminal or PowerShell)", file=sys.stderr)
     else:
-        _open_logs_linux()
+        tail = ["tail", "-n", "50", "-f", LOG_FILE]
+        if shutil.which("konsole"):
+            subprocess.Popen(["konsole", "-e", *tail])
+        elif shutil.which("x-terminal-emulator"):
+            subprocess.Popen(["x-terminal-emulator", "-e", " ".join(tail)])
+        else:
+            print("No terminal emulator found", file=sys.stderr)
 
 
 # ------------------------------------------------------------------ Tray app
@@ -418,7 +481,7 @@ class LlamaTray:
         self._start_mono: float | None = None  # CLOCK_MONOTONIC of server start
         self._poll_in_flight = False  # guard against overlapping polls
         self._poll_worker: _PollWorker | None = None  # keep refs alive
-        self.server = make_server_controller()
+        self.server = ProcessServer()
         self.icon = QSystemTrayIcon(self.make_current_icon(), self.app)
 
         self.menu = QMenu()
@@ -575,10 +638,8 @@ class LlamaTray:
             self.open_chat()
 
     def quit(self) -> None:
-        # Only stop the server if this app started it (Windows); the
-        # systemd service on Linux is managed independently.
-        if self.server.owns_process:
-            self.server.stop()
+        # The app owns the server process, so quitting stops it too.
+        self.server.stop()
         # Let any in-flight poll finish before the process exits.
         QThreadPool.globalInstance().waitForDone(2000)
         self.icon.hide()

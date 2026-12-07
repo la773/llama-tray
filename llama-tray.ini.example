@@ -1,0 +1,25 @@
+# Copy this file to llama-tray.ini and adjust the command.
+#
+# The app looks for llama-tray.ini in this order (first existing file wins):
+#   1. $LLAMA_TRAY_CONFIG
+#   2. next to the app (the .exe's directory, or this checkout's directory)
+#   3. the user config directory:
+#      Linux:   ~/.config/llama-tray/llama-tray.ini
+#      Windows: %APPDATA%\llama-tray\llama-tray.ini
+#
+# Environment variables override the file:
+#   LLAMA_SERVER_CMD, LLAMA_SERVER_URL, LLAMA_LOG_FILE
+
+[server]
+# The command that starts llama-server. Required for "Start server".
+# Use the full path if llama-server is not on your PATH.
+command = llama-server -m ~/models/Qwen3-14B-Q8_K_M.gguf --port 8080
+
+# Optional: base URL of the server (default: http://127.0.0.1:8080/)
+# url = http://127.0.0.1:8080/
+
+# Optional: where the server output is logged ("Open logs" tails it).
+# Defaults:
+#   Linux:   ~/.local/state/llama-tray/llama-server.log
+#   Windows: %LOCALAPPDATA%\llama-tray\llama-server.log
+# log = ~/llama-server.log

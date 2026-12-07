@@ -10,89 +10,155 @@ A system tray icon for [llama-server](https://github.com/ggml-org/llama.cpp)
   - KV-cache (context) usage in percent
 - Right-click menu:
   - Model, context usage, and uptime info rows (only while running)
-  - Start/stop the server (via `systemctl --user`)
+  - Start/stop the server (the app runs your configured command as a
+    child process and terminates it on stop)
   - Open the chat in the browser
-  - Open the service logs (`journalctl -f` in a terminal)
-  - Quit (on Windows this also stops the server, since the app owns it)
+  - Open the server log (live tail in a terminal)
+  - Quit (also stops the server, since the app owns the process)
 - Left click also opens the chat
+
+The same mechanism works on Linux and Windows — no systemd, no service
+name, no helper scripts. You just tell the app which command starts your
+server.
 
 ## Requirements
 
-- Python 3.10+
-- PySide6
-- A systemd **user** service named `llama-server.service`
-  (mirrors the `ai-start`/`ai-stop` fish functions)
-- `xdg-open` for opening the chat
-- A terminal emulator (`konsole` or `x-terminal-emulator`) and `journalctl`
-  for the "Open logs" menu entry
+- Python 3.10+ and PySide6 (or download the release binary — see below)
+- `llama-server` on your PATH, or its full path in the config
+- Linux: a terminal emulator (`konsole` or `x-terminal-emulator`) for
+  "Open logs"
+- Windows: Windows Terminal (`wt`) or PowerShell for "Open logs"
 
-## Usage
+## Install
 
-Run from a checkout (no install needed):
+Each release provides one standalone file per platform — no installer,
+no Python installation, no dependencies to set up. Download the file for
+your platform from the
+[latest release](https://github.com/la773/llama-tray/releases), then
+follow the steps below.
+
+### Windows
+
+1. Download `llama-tray-windows.exe` from the latest release.
+2. Move it to a permanent folder (e.g. `C:\llama-tray\`). It is a single
+   portable file — there is no installer and nothing else to install.
+3. Create `llama-tray.ini` in the same folder (see
+   [Configuration](#configuration)) and set `command` to the command
+   that starts your server.
+4. Double-click `llama-tray-windows.exe`.
+5. If Windows shows "Windows protected your PC" (SmartScreen), click
+   "More info", then "Run anyway". The app is not code-signed, so this
+   warning is expected.
+6. A red or green "AI" icon appears in the tray near the clock;
+   right-click it for the menu.
+
+### Linux
+
+From a release — a single standalone binary:
 
 ```bash
-pip install PySide6
-python3 llama_tray.py
+chmod +x llama-tray-linux
+mkdir -p ~/.local/bin
+mv llama-tray-linux ~/.local/bin/llama-tray
+llama-tray
 ```
 
-Or install it as a command:
+Then create `~/.config/llama-tray/llama-tray.ini` (see
+[Configuration](#configuration)) and set `command`. A red or green "AI"
+icon appears in the tray. The binary is ~100 MB — that is normal for a
+self-contained build. `~/.local/bin` is on the PATH by default on most
+distros.
+
+Or from source (any distro, e.g. CachyOS/Arch):
 
 ```bash
 pip install .   # or: pipx install .
 llama-tray
 ```
 
-Autostart via the provided desktop file:
+Autostart via the provided desktop file — copy it into your autostart
+directory:
 
 ```bash
-mkdir -p ~/.local/share/applications
-cp llama-tray.desktop ~/.local/share/applications/
-# then add it to your desktop environment's autostart
+mkdir -p ~/.config/autostart
+cp llama-tray.desktop ~/.config/autostart/
 ```
 
-## Configuration (environment variables)
+On KDE Plasma, autostart entries are processed by systemd's XDG autostart
+generator, which resolves `Exec=` against system paths only — not
+`~/.local/bin`. If your `llama-tray` binary lives in `~/.local/bin` (the
+`pipx` / `pip --user` location), point the desktop file at it absolutely:
 
-| Variable           | Default                  | Description                  |
-| ------------------ | ------------------------ | ---------------------------- |
-| `LLAMA_SERVER_URL` | `http://127.0.0.1:8080/` | Base URL of the llama-server |
-| `LLAMA_SERVICE`    | `llama-server.service`   | systemd user service name    |
+```bash
+sed -i "s|^Exec=.*|Exec=$HOME/.local/bin/llama-tray|" \
+    ~/.config/autostart/llama-tray.desktop
+```
 
-The server status is polled every 3 seconds in a background worker thread,
-so the tray menu stays responsive even while the server is slow to answer
-or unreachable:
+## Configuration
 
-- `GET <SERVER_URL>/health` — running state and busy/idle
+Everything lives in a single `llama-tray.ini`. The app looks for it in
+this order (first existing file wins; a missing file is fine):
+
+1. `$LLAMA_TRAY_CONFIG`
+2. next to the app (the `.exe`'s directory, or the checkout's directory)
+3. the user config directory:
+   - Linux: `~/.config/llama-tray/llama-tray.ini`
+   - Windows: `%APPDATA%\llama-tray\llama-tray.ini`
+
+See [`llama-tray.ini.example`](llama-tray.ini.example) for a template:
+
+```ini
+[server]
+command = llama-server -m ~/models/Qwen3-14B-Q8_K_M.gguf --port 8080
+```
+
+Only `command` is required — it's the command line that starts your
+server, exactly as you would type it in a terminal. `~` and `$VARS` are
+expanded; quotes are handled on both platforms (Windows paths with
+backslashes work as-is).
+
+| Key       | Default                                      | Description                      |
+| --------- | -------------------------------------------- | -------------------------------- |
+| `command` | *(empty — "Start" does nothing without it)*  | Command that starts llama-server |
+| `url`     | `http://127.0.0.1:8080/`                     | Base URL of the server           |
+| `log`     | `~/.local/state/llama-tray/llama-server.log` | Where server output is logged    |
+
+On Windows the default log file is
+`%LOCALAPPDATA%\llama-tray\llama-server.log`.
+
+Environment variables override the file:
+
+| Variable            | Overrides        |
+| ------------------- | ---------------- |
+| `LLAMA_SERVER_CMD`  | `command`        |
+| `LLAMA_SERVER_URL`  | `url`            |
+| `LLAMA_LOG_FILE`    | `log`            |
+| `LLAMA_TRAY_CONFIG` | config file path |
+
+## How it works
+
+The server status is polled every 3 seconds in a background worker
+thread, so the tray menu stays responsive even while the server is slow
+to answer or unreachable:
+
+- `GET <url>/health` — running state and busy/idle
   (503 with `"no slot available"` means busy)
-- `GET <SERVER_URL>/metrics` — KV-cache usage (`llama_kv_self_usage_ratio`;
+- `GET <url>/metrics` — KV-cache usage (`llama_kv_self_usage_ratio`;
   older llama.cpp versions may not expose it, then it is simply omitted)
-- `GET <SERVER_URL>/props` — model name and context size
+- `GET <url>/props` — model name and context size
   (`default_generation_settings.n_ctx`), fetched once after the server
   starts
-- `systemctl --user show -p ActiveEnterTimestampMonotonic` — service uptime,
-  fetched once after the server starts
 
-## Windows
+"Start" launches `command` as a child process of the app, appending its
+output to the log file; "Open logs" live-tails that file (`tail -f` in
+konsole/x-terminal-emulator on Linux, `Get-Content -Wait` in Windows
+Terminal/PowerShell on Windows). "Stop" and "Quit" terminate the tracked
+process (with its whole process tree on Windows). Uptime is measured
+from the moment the app started the server.
 
-`llama_tray.py` runs on Windows too: the platform layer starts the server via
-a hidden-window VBS script instead of `systemctl`, stops it by killing the
-server process (`taskkill /IM`), tails the log file in Windows
-Terminal/PowerShell, and opens the chat with the default browser. "Quit"
-also stops the server there, since the app owns the process.
-
-| Variable           | Default                         | Description                                 |
-| ------------------ | ------------------------------- | ------------------------------------------- |
-| `LLAMA_SERVER_URL` | `http://127.0.0.1:8080/`        | Base URL of the llama-server                |
-| `LLAMA_VBS`        | `C:\llama-cpp\ai-start.vbs`     | VBS script used to start the server         |
-| `LLAMA_WORKDIR`    | `C:\llama-cpp`                  | Working directory of the server             |
-| `LLAMA_LOG_FILE`   | `C:\llama-cpp\llama-server.log` | Server log file for "Open logs"             |
-| `LLAMA_SERVER_EXE` | `llama-server.exe`              | Server process image name for "Stop server" |
-
-A standalone `.exe` is built by `.github/workflows/build-windows.yml`
-(PyInstaller, on demand via `workflow_dispatch` or on changes to
-`llama_tray.py`). Download it from the workflow run's artifacts or from
-the [GitHub Releases](https://github.com/la773/llama-tray/releases)
-page. Running from source on Windows requires Python 3.10+ and PySide6,
-same as on Linux.
+If llama-server is already running when the app starts (e.g. you started
+it yourself), it still shows as running — but the app didn't start it, so
+it cannot stop it.
 
 ## Tests
 
@@ -103,12 +169,23 @@ python3 -m unittest -v
 ```
 
 Qt runs headless via `QT_QPA_PLATFORM=offscreen`, so no display is required.
-All external effects (HTTP, `systemctl`, `xdg-open`, timers) are mocked.
+All external effects (HTTP, `subprocess`, timers) are mocked.
 
-## CI
+## CI and releases
 
-GitHub Actions (`.github/workflows/test.yml`) runs `ruff check` and the unit
-tests on every push and pull request.
+- `.github/workflows/test.yml` runs `ruff check` and the unit tests on
+  every push and pull request.
+- `.github/workflows/build-windows.yml` builds a Windows `.exe` on demand
+  (`workflow_dispatch`).
+- `.github/workflows/release.yml` builds both platforms on version tags
+  (`v*`) and attaches `llama-tray-windows.exe` and `llama-tray-linux`
+  to the GitHub Release.
+
+To cut a release: bump `version` in `pyproject.toml`, then tag and push:
+
+```bash
+git tag v1.2.0 && git push origin v1.2.0
+```
 
 ## Project layout
 
@@ -116,9 +193,11 @@ tests on every push and pull request.
 | ------------------------------------- | -------------------------------------- |
 | `llama_tray.py`                       | The tray application (Linux + Windows) |
 | `test_llama_tray.py`                  | Unit tests                             |
+| `llama-tray.ini.example`              | Config template                        |
 | `llama-tray.desktop`                  | Desktop entry for autostart            |
 | `.github/workflows/test.yml`          | CI: ruff + unittest on push            |
-| `.github/workflows/build-windows.yml` | CI: PyInstaller .exe build             |
+| `.github/workflows/build-windows.yml` | CI: on-demand PyInstaller .exe build   |
+| `.github/workflows/release.yml`       | CI: tagged releases (Windows + Linux)  |
 | `AGENTS.md`                           | Conventions for coding agents          |
 | `.editorconfig`                       | Editor formatting conventions          |
-| `.gitignore`                          | Ignores build artifacts (`dist*/` etc.) |
+| `.gitignore`                          | Ignores build artifacts (`dist*/` etc) |
