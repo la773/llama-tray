@@ -337,8 +337,6 @@ class ProcessServer:
     app cannot stop it.
     """
 
-    owns_process = True
-
     def __init__(self) -> None:
         self.process: subprocess.Popen | None = None
         self.started_mono: float | None = None

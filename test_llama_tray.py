@@ -541,9 +541,6 @@ class TestProcessServer(unittest.TestCase):
             self.assertIsNone(server.uptime_s())
         self.assertIsNone(server.process)
 
-    def test_process_server_owns_process(self):
-        self.assertTrue(llama_tray.ProcessServer.owns_process)
-
 
 # ------------------------------------------------------------------ LlamaTray
 class TestLlamaTray(unittest.TestCase):

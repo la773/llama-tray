@@ -10,7 +10,14 @@ platforms: the app starts the command configured in `llama-tray.ini` (or
 `LLAMA_SERVER_CMD`) as a child process, appends its output to a log file,
 and stops it by terminating the tracked process (`taskkill /T` on Windows,
 `terminate()` elsewhere). Tagged releases are built by `.github/workflows/release.yml` (PyInstaller:
-Windows `.exe` + Linux binary); `.github/workflows/build-windows.yml` offers
+Windows `.exe` + Linux binary, each also packaged as a zip bundle with the
+README, a ready-to-edit `llama-tray.ini` (with `command` commented out —
+the app then shows its "No server command configured" hint instead of
+launching a bogus command), and autostart helpers from `packaging/` —
+`llama-tray.desktop` on Linux, `enable-autostart.bat`/
+`disable-autostart.bat` on Windows; the zips are flat, so the helpers
+sit next to the binary);
+`.github/workflows/build-windows.yml` offers
 a manual on-demand Windows build (`workflow_dispatch`). Unit tests live in
 `test_llama_tray.py` and cover both platform branches.
 

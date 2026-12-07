@@ -1,6 +1,7 @@
 name: release
 
-# Builds a Windows .exe and a Linux binary and attaches both to the
+# Builds a Windows .exe and a Linux binary and attaches them, plus a
+# zip bundle per platform (binary + docs + autostart helpers), to the
 # GitHub Release for the tag (e.g. v1.2.0).
 on:
   push:
@@ -32,6 +33,16 @@ jobs:
           --exclude-module PySide6.QtNetwork
           --exclude-module PySide6.QtSvg
           llama_tray.py
+      - name: Package zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path package | Out-Null
+          Copy-Item dist/llama-tray.exe, README.md, `
+            packaging/llama-tray.ini package/
+          Copy-Item packaging/enable-autostart.bat, `
+            packaging/disable-autostart.bat package/
+          Compress-Archive -Path package/* `
+            -DestinationPath dist/llama-tray-windows.zip
       - name: Attach to release
         shell: bash
         env:
@@ -39,7 +50,8 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           gh release create "$TAG" --title "$TAG" --generate-notes || true
-          gh release upload "$TAG" "dist/llama-tray.exe" --clobber
+          gh release upload "$TAG" \
+            "dist/llama-tray.exe" "dist/llama-tray-windows.zip" --clobber
 
   build-linux:
     runs-on: ubuntu-latest
@@ -67,10 +79,18 @@ jobs:
           --exclude-module PySide6.QtNetwork
           --exclude-module PySide6.QtSvg
           llama_tray.py
+      - name: Package zip
+        run: |
+          mkdir -p package
+          cp dist/llama-tray README.md package/
+          cp packaging/llama-tray.ini packaging/llama-tray.desktop \
+            package/
+          (cd package && zip -r ../dist/llama-tray-linux.zip .)
       - name: Attach to release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           gh release create "$TAG" --title "$TAG" --generate-notes || true
-          gh release upload "$TAG" "dist/llama-tray" --clobber
+          gh release upload "$TAG" \
+            "dist/llama-tray" "dist/llama-tray-linux.zip" --clobber

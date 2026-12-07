@@ -18,8 +18,7 @@ A system tray icon for [llama-server](https://github.com/ggml-org/llama.cpp)
 - Left click also opens the chat
 
 The same mechanism works on Linux and Windows — no systemd, no service
-name, no helper scripts. You just tell the app which command starts your
-server.
+name. You just tell the app which command starts your server.
 
 ## Requirements
 
@@ -31,43 +30,54 @@ server.
 
 ## Install
 
-Each release provides one standalone file per platform — no installer,
-no Python installation, no dependencies to set up. Download the file for
-your platform from the
+Each release provides a standalone file per platform plus a zip bundle
+with a ready-to-edit config, the docs, and autostart helpers — no
+installer, no Python installation, no dependencies to set up. Download the zip for your
+platform from the
 [latest release](https://github.com/la773/llama-tray/releases), then
 follow the steps below.
 
 ### Windows
 
-1. Download `llama-tray.exe` from the latest release.
-2. Move it to a permanent folder (e.g. `C:\llama-tray\`). It is a single
-   portable file — there is no installer and nothing else to install.
-3. Create `llama-tray.ini` in the same folder (see
+1. Download `llama-tray-windows.zip` from the latest release and extract
+   it to a permanent folder (e.g. `C:\llama-tray\`). The zip contains
+   `llama-tray.exe`, a ready-to-edit `llama-tray.ini`, the README, and
+   the autostart helper scripts — there is no installer and nothing else
+   to install.
+2. Edit `llama-tray.ini` in the same folder (see
    [Configuration](#configuration)) and set `command` to the command
    that starts your server.
-4. Double-click `llama-tray.exe`.
-5. If Windows shows "Windows protected your PC" (SmartScreen), click
+3. Double-click `llama-tray.exe`.
+4. If Windows shows "Windows protected your PC" (SmartScreen), click
    "More info", then "Run anyway". The app is not code-signed, so this
    warning is expected.
-6. A red or green "AI" icon appears in the tray near the clock;
+5. A red or green "AI" icon appears in the tray near the clock;
    right-click it for the menu.
+
+To start the app automatically at login, run `enable-autostart.bat` from
+the folder — it creates a shortcut in the Windows Startup folder
+(`shell:startup`) pointing at `llama-tray.exe`. `disable-autostart.bat`
+removes it again.
 
 ### Linux
 
-From a release — a single standalone binary:
+From a release — `llama-tray-linux.zip` contains the standalone binary,
+a ready-to-edit `llama-tray.ini`, and the desktop file for autostart:
 
 ```bash
+unzip llama-tray-linux.zip
 chmod +x llama-tray
 mkdir -p ~/.local/bin
 mv llama-tray ~/.local/bin/llama-tray
 llama-tray
 ```
 
-Then create `~/.config/llama-tray/llama-tray.ini` (see
-[Configuration](#configuration)) and set `command`. A red or green "AI"
-icon appears in the tray. The binary is ~100 MB — that is normal for a
-self-contained build. `~/.local/bin` is on the PATH by default on most
-distros.
+Then edit the `llama-tray.ini` from the zip (see
+[Configuration](#configuration)) and set `command` — move it to
+`~/.config/llama-tray/llama-tray.ini`, since the binary now lives in
+`~/.local/bin` on its own. A red or green "AI" icon appears in the tray.
+The binary is ~100 MB — that is normal for a self-contained build.
+`~/.local/bin` is on the PATH by default on most distros.
 
 Or from source (any distro, e.g. CachyOS/Arch):
 
@@ -76,8 +86,8 @@ pip install .   # or: pipx install .
 llama-tray
 ```
 
-Autostart via the provided desktop file — copy it into your autostart
-directory:
+Autostart via the provided desktop file (from the zip) — copy it into
+your autostart directory:
 
 ```bash
 mkdir -p ~/.config/autostart
@@ -105,7 +115,7 @@ this order (first existing file wins; a missing file is fine):
    - Linux: `~/.config/llama-tray/llama-tray.ini`
    - Windows: `%APPDATA%\llama-tray\llama-tray.ini`
 
-See [`llama-tray.ini.example`](llama-tray.ini.example) for a template:
+See [`packaging/llama-tray.ini`](packaging/llama-tray.ini) for a template (the release zips ship a copy of it):
 
 ```ini
 [server]
@@ -178,8 +188,10 @@ All external effects (HTTP, `subprocess`, timers) are mocked.
 - `.github/workflows/build-windows.yml` builds a Windows `.exe` on demand
   (`workflow_dispatch`).
 - `.github/workflows/release.yml` builds both platforms on version tags
-  (`v*`) and attaches `llama-tray.exe` and `llama-tray`
-  to the GitHub Release.
+  (`v*`) and attaches `llama-tray.exe` / `llama-tray` plus a zip bundle
+  per platform (`llama-tray-windows.zip`, `llama-tray-linux.zip` with
+  the binary, README, config template, and autostart helpers) to the
+  GitHub Release.
 
 To cut a release: bump `version` in `pyproject.toml`, then tag and push:
 
@@ -193,8 +205,10 @@ git tag v1.2.0 && git push origin v1.2.0
 | ------------------------------------- | -------------------------------------- |
 | `llama_tray.py`                       | The tray application (Linux + Windows) |
 | `test_llama_tray.py`                  | Unit tests                             |
-| `llama-tray.ini.example`              | Config template                        |
-| `llama-tray.desktop`                  | Desktop entry for autostart            |
+| `packaging/llama-tray.ini`            | Config template (shipped in zips)      |
+| `packaging/llama-tray.desktop`        | Desktop entry for autostart (Linux)    |
+| `packaging/enable-autostart.bat`      | Adds Startup-folder shortcut (Windows) |
+| `packaging/disable-autostart.bat`     | Removes the Startup-folder shortcut    |
 | `.github/workflows/test.yml`          | CI: ruff + unittest on push            |
 | `.github/workflows/build-windows.yml` | CI: on-demand PyInstaller .exe build   |
 | `.github/workflows/release.yml`       | CI: tagged releases (Windows + Linux)  |
