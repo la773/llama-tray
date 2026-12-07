@@ -99,7 +99,11 @@ python3 -m unittest -v
   `Get-Content -Wait` in `wt`/PowerShell on Windows (`open_logs()`
   dispatches on `IS_WINDOWS`). `open_logs()` returns `None` on success
   or an error message; `LlamaTray.open_logs` shows it in a `QMessageBox`
-  so failures (missing log file, no terminal) are never silent.
+  so failures (missing log file, no terminal) are never silent. The
+  terminal is launched with `LD_LIBRARY_PATH` stripped (`_terminal_env()`):
+  a frozen PyInstaller app points it at the bundle dir, and terminals
+  inheriting it would load the bundled older `libstdc++` and crash with
+  symbol lookup errors (e.g. konsole + `libKF6Codecs`).
 - Platform layer: `IS_WINDOWS` selects the log viewer, the icon font
   (`FONT_FAMILY`), and the stop mechanism (`taskkill /T` vs. `terminate()`).
   "Quit" always stops the server, since the app owns the process on both

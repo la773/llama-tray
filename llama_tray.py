@@ -431,6 +431,20 @@ def _tail_in_windows() -> str | None:
     return "No terminal found (need Windows Terminal or PowerShell)"
 
 
+def _terminal_env() -> dict[str, str]:
+    """Environment for launching a terminal emulator.
+
+    A PyInstaller-frozen app points ``LD_LIBRARY_PATH`` at its bundle
+    directory so its own libraries resolve. Child processes inherit it
+    and would load the bundled (older) ``libstdc++`` instead of the
+    system's, which crashes system binaries like konsole with symbol
+    lookup errors. Drop the variable so terminals use system libraries.
+    """
+    env = dict(os.environ)
+    env.pop("LD_LIBRARY_PATH", None)
+    return env
+
+
 def _tail_in_linux() -> str | None:
     """Live-tail the log in the first available terminal emulator.
 
@@ -454,7 +468,7 @@ def _tail_in_linux() -> str | None:
         if not shutil.which(argv[0]):
             continue
         try:
-            subprocess.Popen(argv)
+            subprocess.Popen(argv, env=_terminal_env())
             return None
         except OSError:
             continue

@@ -247,8 +247,10 @@ class TestOpenLogs(unittest.TestCase):
         ):
             result = llama_tray.open_logs()
         self.assertIsNone(result)
-        popen.assert_called_once_with(
-            ["konsole", "-e", "tail", "-n", "50", "-f", "llama-server.log"]
+        popen.assert_called_once()
+        self.assertEqual(
+            popen.call_args[0][0],
+            ["konsole", "-e", "tail", "-n", "50", "-f", "llama-server.log"],
         )
 
     def test_falls_back_to_gnome_terminal(self):
@@ -267,11 +269,13 @@ class TestOpenLogs(unittest.TestCase):
         ):
             result = llama_tray.open_logs()
         self.assertIsNone(result)
-        popen.assert_called_once_with(
+        popen.assert_called_once()
+        self.assertEqual(
+            popen.call_args[0][0],
             [
                 "gnome-terminal", "--",
                 "tail", "-n", "50", "-f", "llama-server.log",
-            ]
+            ],
         )
 
     def test_falls_back_to_x_terminal_emulator(self):
@@ -290,12 +294,32 @@ class TestOpenLogs(unittest.TestCase):
         ):
             result = llama_tray.open_logs()
         self.assertIsNone(result)
-        popen.assert_called_once_with(
+        popen.assert_called_once()
+        self.assertEqual(
+            popen.call_args[0][0],
             [
                 "x-terminal-emulator", "-e",
                 "tail -n 50 -f llama-server.log",
-            ]
+            ],
         )
+
+    def test_terminal_env_strips_ld_library_path(self):
+        # A frozen PyInstaller app points LD_LIBRARY_PATH at its bundle
+        # dir; terminals must not inherit it or they load the bundled
+        # (older) libstdc++ and crash with symbol lookup errors.
+        with (
+            patch.object(llama_tray, "IS_WINDOWS", False),
+            patch.object(llama_tray, "LOG_FILE", "llama-server.log"),
+            patch.object(llama_tray.os.path, "exists", return_value=True),
+            patch.object(llama_tray.shutil, "which", return_value="/usr/bin/konsole"),
+            patch.object(llama_tray.subprocess, "Popen") as popen,
+            patch.dict(os.environ, {"LD_LIBRARY_PATH": "/opt/llama-tray-bundle"}),
+        ):
+            result = llama_tray.open_logs()
+        self.assertIsNone(result)
+        env = popen.call_args[1]["env"]
+        self.assertNotIn("LD_LIBRARY_PATH", env)
+        self.assertIn("PATH", env)
 
     def test_no_terminal_returns_error(self):
         with (
