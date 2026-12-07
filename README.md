@@ -30,10 +30,10 @@ name. You just tell the app which command starts your server.
 
 ## Install
 
-Each release provides a standalone file per platform plus a zip bundle
-with a ready-to-edit config, the docs, and autostart helpers — no
-installer, no Python installation, no dependencies to set up. Download the zip for your
-platform from the
+Each release provides a zip bundle per platform with the binary, a
+ready-to-edit config, the docs, and autostart helpers — no installer, no
+Python installation, no dependencies to set up. Download the zip for
+your platform from the
 [latest release](https://github.com/la773/llama-tray/releases), then
 follow the steps below.
 
@@ -188,10 +188,10 @@ All external effects (HTTP, `subprocess`, timers) are mocked.
 - `.github/workflows/build-windows.yml` builds a Windows `.exe` on demand
   (`workflow_dispatch`).
 - `.github/workflows/release.yml` builds both platforms on version tags
-  (`v*`) and attaches `llama-tray.exe` / `llama-tray` plus a zip bundle
-  per platform (`llama-tray-windows.zip`, `llama-tray-linux.zip` with
-  the binary, README, config template, and autostart helpers) to the
-  GitHub Release.
+  (`v*`) and attaches one zip bundle per platform
+  (`llama-tray-windows.zip`, `llama-tray-linux.zip` with the binary,
+  README, ready-to-edit config, and autostart helpers) to the GitHub
+  Release.
 
 To cut a release: bump `version` in `pyproject.toml`, then tag and push:
 

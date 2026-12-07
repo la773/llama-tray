@@ -115,8 +115,10 @@ python3 -m unittest -v
   `version` when tagging a release. The PyInstaller workflows build
   `llama_tray.py` directly and ignore `pyproject.toml`.
 - Releases: pushing a `v*` tag triggers `.github/workflows/release.yml`,
-  which builds `llama-tray.exe` and `llama-tray` and attaches
-  both to the GitHub Release via the `gh` CLI.
+  which builds `llama-tray.exe` and `llama-tray` and attaches one zip
+  bundle per platform (binary + README + config + autostart helpers) to
+  the GitHub Release via the `gh` CLI — no raw binaries as separate
+  assets.
 - **Release notes are always written by hand, exactly like the previous
   releases** — never leave GitHub's auto-generated "Full Changelog" link
   as the only content. Format: `## vX.Y.Z` heading, a bold one-line

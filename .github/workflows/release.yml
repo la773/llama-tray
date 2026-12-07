@@ -1,8 +1,8 @@
 name: release
 
-# Builds a Windows .exe and a Linux binary and attaches them, plus a
-# zip bundle per platform (binary + docs + autostart helpers), to the
-# GitHub Release for the tag (e.g. v1.2.0).
+# Builds a Windows .exe and a Linux binary and attaches one zip bundle
+# per platform (binary + docs + config + autostart helpers) to the
+# GitHub Release for the tag (e.g. v1.3.0).
 on:
   push:
     tags:
@@ -51,7 +51,7 @@ jobs:
         run: |
           gh release create "$TAG" --title "$TAG" --generate-notes || true
           gh release upload "$TAG" \
-            "dist/llama-tray.exe" "dist/llama-tray-windows.zip" --clobber
+            "dist/llama-tray-windows.zip" --clobber
 
   build-linux:
     runs-on: ubuntu-latest
@@ -93,4 +93,4 @@ jobs:
         run: |
           gh release create "$TAG" --title "$TAG" --generate-notes || true
           gh release upload "$TAG" \
-            "dist/llama-tray" "dist/llama-tray-linux.zip" --clobber
+            "dist/llama-tray-linux.zip" --clobber
