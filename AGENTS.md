@@ -117,6 +117,14 @@ python3 -m unittest -v
 - Releases: pushing a `v*` tag triggers `.github/workflows/release.yml`,
   which builds `llama-tray.exe` and `llama-tray` and attaches
   both to the GitHub Release via the `gh` CLI.
+- **Release notes are always written by hand, exactly like the previous
+  releases** — never leave GitHub's auto-generated "Full Changelog" link
+  as the only content. Format: `## vX.Y.Z` heading, a bold one-line
+  summary, `### Added` / `### Fixed` / `### Changed` sections as
+  applicable, a `### Downloads` section listing the assets per platform,
+  and a footer line (`N unit tests, ruff clean, CI green.`). Update the
+  release with `gh release edit vX.Y.Z --notes-file <file>` after the
+  tag's workflow completes.
 
 ## Gotchas
 
