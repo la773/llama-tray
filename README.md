@@ -1,5 +1,12 @@
 # llama-tray
 
+> [!IMPORTANT]
+> **Deprecated — use [llama-tray-rs](https://github.com/la773/llama-tray-rs) instead.**
+> This project has been superseded by a Rust port: a config-compatible drop-in
+> replacement with additional features (transitional busy state, non-blocking
+> stop, sharper multi-DPI icons, single-instance guard). Please use the Rust
+> version going forward.
+
 A system tray icon for [llama-server](https://github.com/ggml-org/llama.cpp)
 (Linux and Windows, PySide6).
 
